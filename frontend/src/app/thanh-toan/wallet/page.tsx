@@ -95,16 +95,18 @@ export default function WalletPaymentPage() {
           return;
         }
       }
+      const txRef = `EZW-${Date.now().toString(36).toUpperCase()}`;
       updateWalletBalance(-DEPOSIT);
       payDeposit("wallet");
       addToast("Thanh toán cọc bằng Ví EZ-Space thành công!", "success");
-      router.replace(`/ve/${booking.id}`);
+      router.replace(`/thanh-toan/ket-qua?method=wallet&bookingId=${encodeURIComponent(booking.id)}&amount=${DEPOSIT}&txRef=${encodeURIComponent(txRef)}`);
     } catch (err: any) {
       console.warn("Wallet payment API fallback:", err);
+      const txRef = `EZW-${Date.now().toString(36).toUpperCase()}`;
       updateWalletBalance(-DEPOSIT);
       payDeposit("wallet");
       addToast("Thanh toán cọc bằng Ví EZ-Space thành công!", "success");
-      router.replace(`/ve/${booking.id}`);
+      router.replace(`/thanh-toan/ket-qua?method=wallet&bookingId=${encodeURIComponent(booking.id)}&amount=${DEPOSIT}&txRef=${encodeURIComponent(txRef)}`);
     } finally {
       setLoading(false);
     }
