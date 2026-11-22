@@ -131,22 +131,24 @@ export default function WalletPaymentPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f4f7f8] px-4 py-5 text-slate-900">
-      <div className="mx-auto max-w-[470px] space-y-4">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <button
-            onClick={() => router.replace(`/dat-cho/${encodeURIComponent(booking.spotId)}`)}
-            className="w-9 h-9 bg-white rounded-full grid place-items-center shadow-sm text-slate-700"
-          >
-            <ArrowLeft size={19} />
-          </button>
-          <div className="text-center">
-            <h1 className="font-extrabold text-base text-slate-900">Thanh toán</h1>
-            <p className="text-[11px] text-slate-500">Ví EZ-Space</p>
-          </div>
-          <div className="w-9 h-9" />
+    <div className="min-h-full flex flex-col bg-[#f1f5f9] text-slate-900">
+      {/* Header */}
+      <header className="bg-white sticky top-0 z-20 border-b border-slate-100 px-4 py-3 grid grid-cols-[36px_1fr_36px] items-center shadow-sm">
+        <button
+          aria-label="Quay lại"
+          onClick={() => router.replace(`/dat-cho/${encodeURIComponent(booking.spotId)}`)}
+          className="w-9 h-9 bg-slate-100 rounded-full grid place-items-center active:scale-95 transition-transform"
+        >
+          <ArrowLeft size={19} />
+        </button>
+        <div className="text-center">
+          <h1 className="font-extrabold text-base text-slate-900">Thanh toán</h1>
+          <p className="text-[11px] text-slate-500">Ví EZ-Space</p>
         </div>
+        <div className="w-9 h-9" />
+      </header>
+
+      <div className="p-4 space-y-4 flex-1">
 
         {/* Đồng hồ giữ chỗ */}
         <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex items-center justify-between">
@@ -266,6 +268,6 @@ export default function WalletPaymentPage() {
           )}
         </div>
       </div>
-    </main>
+    </div>
   );
 }
