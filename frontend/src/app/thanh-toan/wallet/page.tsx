@@ -160,7 +160,6 @@ export default function WalletPaymentPage() {
               </div>
               <span className="text-sm font-bold text-blue-100">Ví EZ-Space</span>
             </div>
-            <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">Khấu trừ tự động</span>
           </div>
           <div>
             <p className="text-xs text-blue-100">Số dư khả dụng</p>
@@ -234,13 +233,10 @@ export default function WalletPaymentPage() {
               {loading ? (
                 <>
                   <LoaderCircle className="animate-spin" size={19} />
-                  <span>Đang xử lý trừ tiền...</span>
+                  <span>Đang xử lý...</span>
                 </>
               ) : (
-                <>
-                  <ShieldCheck size={19} />
-                  <span>Xác nhận trừ {money(DEPOSIT)} từ Ví</span>
-                </>
+                <span>Xác nhận</span>
               )}
             </button>
           ) : (
