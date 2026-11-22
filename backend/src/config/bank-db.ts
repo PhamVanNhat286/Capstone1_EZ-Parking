@@ -2,6 +2,7 @@ import { query } from "./db";
 
 export const initBankTables = async () => {
   await query("ALTER TYPE payment_provider ADD VALUE IF NOT EXISTS 'bank'");
+  await query("ALTER TYPE payment_provider ADD VALUE IF NOT EXISTS 'wallet'");
   await query(`
     CREATE TABLE IF NOT EXISTS bank_payment_attempts (
       attempt_id VARCHAR(24) PRIMARY KEY,
