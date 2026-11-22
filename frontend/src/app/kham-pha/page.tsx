@@ -11,10 +11,12 @@ import {
   MapPin,
   Bell,
   ChevronDown,
+  ChevronRight,
   Car,
   Zap,
   Umbrella,
   Navigation,
+  Tag,
   Clock,
   PlusCircle,
   CreditCard,
@@ -189,8 +191,8 @@ function ExploreContent() {
   }, []);
 
   // Filter chips state
-  const [activeFilter, setActiveFilter] = useState("Gần nhất");
-  const filters = ["Gần nhất", "Sạc xe điện (EV)", "Có mái che"];
+  const [activeFilter, setActiveFilter] = useState("");
+  const filters = ["Sạc xe điện (EV)", "Có mái che"];
 
   // Search & Typewriter state
   const [searchQuery, setSearchQuery] = useState("");
@@ -394,8 +396,6 @@ function ExploreContent() {
       result = result.filter((l) => l.available.ev > 0 || l.labels.some((lbl) => lbl.toLowerCase().includes("ev")));
     } else if (activeFilter === "Có mái che") {
       result = result.filter((l) => l.labels.some((lbl) => lbl.toLowerCase().includes("mái che")));
-    } else if (activeFilter === "Gần nhất") {
-      result.sort((a, b) => (a.distance ?? 999) - (b.distance ?? 999));
     } else {
       // Mặc định: Nếu có GPS, ưu tiên hiển thị bãi gần nhất trước
       if (userLocation) {
@@ -919,13 +919,12 @@ function ExploreContent() {
               return (
                 <button
                   key={chip}
-                  onClick={() => setActiveFilter(isActive ? "Gần nhất" : chip)}
+                  onClick={() => setActiveFilter(isActive ? "" : chip)}
                   className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive
-                      ? "bg-blue-600 text-white shadow-sm shadow-blue-500/25 scale-[1.02]"
-                      : "bg-white text-slate-600 border border-slate-200/90 hover:bg-slate-50"
+                    ? "bg-blue-600 text-white shadow-sm shadow-blue-500/25 scale-[1.02]"
+                    : "bg-white text-slate-600 border border-slate-200/90 hover:bg-slate-50"
                     }`}
                 >
-                  {chip === "Gần nhất" && <Navigation size={13} />}
                   {chip === "Sạc xe điện (EV)" && (
                     <Zap size={13} className={isActive ? "text-amber-300" : "text-emerald-500"} />
                   )}

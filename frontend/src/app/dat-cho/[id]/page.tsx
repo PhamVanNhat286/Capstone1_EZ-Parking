@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Building2, CalendarClock, CarFront, Clock3, Info, Landmark, MapPin, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Building2, CalendarClock, CarFront, Clock3, Info, Landmark, MapPin, ShieldCheck, Wallet } from "lucide-react";
 import { getLotByIdApi, releaseSpotApi } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
 import { useStore } from "@/store";
@@ -12,9 +12,19 @@ import { formatBookingTime, parseBookingTime } from "@/lib/booking-time";
 const DEPOSIT = 50_000;
 const money = (n: number) => Math.max(0, Math.round(n)).toLocaleString("vi-VN") + "đ";
 const clock = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-const formatDateDMY = (date: Date) =>
-  `${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}/${date.getFullYear()}`;
-type Method = "vnpay" | "bank";
+const formatBookingHour = (value?: string | null): string => {
+  const d = parseBookingTime(value);
+  if (!d) return "--:--";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const formatBookingDate = (value?: string | null): string => {
+  const d = parseBookingTime(value);
+  if (!d) return "--/--/----";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+};
+type Method = "wallet" | "vnpay" | "bank";
 
 export default function CheckoutPage() {
   const { id } = useParams<{ id: string }>();
@@ -22,11 +32,12 @@ export default function CheckoutPage() {
   const booking = useStore((s) => s.activeBooking);
   const vehicles = useStore((s) => s.vehicles);
   const user = useStore((s) => s.user);
+  const walletBalance = useStore((s) => s.walletBalance ?? 0);
   const releaseSpot = useStore((s) => s.releaseSpot);
   const addToast = useStore((s) => s.addToast);
   const [ready, setReady] = useState(false);
   const [now, setNow] = useState(Date.now());
-  const [method, setMethod] = useState<Method>("vnpay");
+  const [method, setMethod] = useState<Method>("wallet");
   const [agree, setAgree] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const fallback = lots.find((l) => l.id === booking?.lotId) || lots[0];
@@ -76,10 +87,13 @@ export default function CheckoutPage() {
   if (!valid || !booking) return <div className="min-h-full bg-slate-50 p-6 flex flex-col justify-center text-center"><h2 className="text-xl font-extrabold">Không có ô đang giữ</h2><p className="text-slate-500 text-sm mt-2">Vui lòng chọn ô đỗ trước khi thanh toán cọc.</p><button onClick={() => router.replace("/kham-pha")} className="mt-5 bg-blue-600 text-white rounded-2xl py-3 font-bold">Tìm bãi đỗ</button></div>;
 
   return <div className="min-h-full flex flex-col bg-[#f1f5f9] text-slate-900">
-    <header className="bg-white sticky top-0 z-20 border-b border-slate-100 px-4 py-3 flex items-center justify-between shadow-sm">
+    <header className="bg-white sticky top-0 z-20 border-b border-slate-100 px-4 py-3 grid grid-cols-[36px_1fr_36px] items-center shadow-sm">
       <button aria-label="Quay lại" onClick={() => setConfirmLeave(true)} className="w-9 h-9 bg-slate-100 rounded-full grid place-items-center"><ArrowLeft size={19}/></button>
-      <div className="text-center"><h1 className="font-extrabold text-base">Thanh toán cọc</h1><p className="text-[11px] text-slate-500">Hoàn tất để giữ ô đỗ của bạn</p></div>
-      <span className="text-[10px] rounded-lg bg-blue-50 text-blue-700 font-bold px-2 py-1">EZ-Space</span>
+      <div className="text-center">
+        <h1 className="font-extrabold text-base">Thanh toán</h1>
+        <p className="text-[11px] text-slate-500">Hoàn tất để giữ ô đỗ của bạn</p>
+      </div>
+      <div className="w-9 h-9" />
     </header>
     <div className="p-4 space-y-4 flex-1">
       <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex items-center gap-3">
@@ -95,26 +109,77 @@ export default function CheckoutPage() {
       </section>
       <section className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm space-y-3">
         <div className="flex justify-between items-center">
-          <h3 className="text-sm font-extrabold flex items-center gap-2"><CalendarClock size={17} className="text-blue-600"/> Thời gian đỗ dự kiến</h3>
+          <h3 className="text-sm font-extrabold flex items-center gap-2"><CalendarClock size={17} className="text-blue-600"/> Thời gian dự kiến</h3>
           <button onClick={() => setConfirmLeave(true)} className="text-xs font-bold text-blue-600">Đổi thời gian / chọn lại ô</button>
         </div>
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 bg-slate-50 rounded-2xl p-3">
           <div>
-            <span className="text-[10px] text-slate-500">Ngày giờ vào</span>
-            <p className="font-extrabold text-sm">{formatBookingTime(booking.startTime)}</p>
+            <span className="text-[10px] text-slate-500 font-semibold block">Giờ vào</span>
+            <p className="font-black text-lg text-slate-900 leading-tight">{formatBookingHour(booking.startTime)}</p>
+            <span className="text-[11px] text-slate-500 font-medium block mt-0.5">{formatBookingDate(booking.startTime)}</span>
           </div>
-          <div className="text-blue-600 font-black text-sm">→</div>
+          <div className="text-blue-600 font-black text-base text-center">→</div>
           <div className="text-right">
-            <span className="text-[10px] text-slate-500">Ngày giờ ra</span>
-            <p className="font-extrabold text-sm">{formatBookingTime(booking.endTime)}</p>
+            <span className="text-[10px] text-slate-500 font-semibold block">Giờ ra</span>
+            <p className="font-black text-lg text-slate-900 leading-tight">{formatBookingHour(booking.endTime)}</p>
+            <span className="text-[11px] text-slate-500 font-medium block mt-0.5">{formatBookingDate(booking.endTime)}</span>
           </div>
         </div>
-        <p className="text-[11px] text-slate-600">
-          Thời gian: <strong>{formatBookingTime(booking.startTime)} → {formatBookingTime(booking.endTime)}</strong> ({hours} giờ tính phí).
-        </p>
       </section>
-      <section className="space-y-2"><h3 className="text-sm font-extrabold px-1">Phương thức thanh toán</h3>
-        {([{ key: "vnpay", name: "VNPay", desc: "Chọn ngân hàng hoặc thẻ trên cổng VNPay", symbol: "VNP", color: "text-blue-700" }, { key: "bank", name: "Chuyển khoản ngân hàng", desc: "Quét VietQR, xác nhận tự động qua SePay", symbol: "QR", color: "text-emerald-700" }] as const).map((m) => <button key={m.key} onClick={() => setMethod(m.key)} className={`w-full bg-white rounded-2xl p-3.5 flex items-center gap-3 border-2 text-left ${method === m.key ? "border-blue-600 shadow-sm" : "border-transparent"}`}><div className={`w-12 h-11 bg-slate-50 rounded-xl grid place-items-center font-black ${m.color}`}>{m.key === "bank" ? <Landmark size={24} strokeWidth={2.2} /> : m.symbol}</div><span className="flex-1"><strong className="block text-sm">{m.name}</strong><span className="block text-[11px] text-slate-500">{m.desc}</span></span><div className={`w-5 h-5 rounded-full border-2 grid place-items-center ${method === m.key ? "border-blue-600" : "border-slate-300"}`}>{method === m.key && <span className="w-2.5 h-2.5 rounded-full bg-blue-600"/>}</div></button>)}
+      <section className="space-y-2">
+        <h3 className="text-sm font-extrabold px-1">Phương thức thanh toán</h3>
+        {([
+          {
+            key: "wallet",
+            name: "Ví EZ-Space",
+            desc: `Số dư ví: ${walletBalance.toLocaleString("vi-VN")}đ • Thanh toán ngay`,
+            symbol: "EZ",
+            color: "text-blue-600",
+          },
+          {
+            key: "vnpay",
+            name: "VNPay",
+            desc: "Chọn ngân hàng hoặc thẻ trên cổng VNPay",
+            symbol: "VNP",
+            color: "text-blue-700",
+          },
+          {
+            key: "bank",
+            name: "Chuyển khoản ngân hàng",
+            desc: "Quét VietQR, xác nhận tự động qua SePay",
+            symbol: "QR",
+            color: "text-emerald-700",
+          },
+        ] as const).map((m) => (
+          <button
+            key={m.key}
+            onClick={() => setMethod(m.key)}
+            className={`w-full bg-white rounded-2xl p-3.5 flex items-center gap-3 border-2 text-left transition-all ${
+              method === m.key ? "border-blue-600 shadow-sm" : "border-transparent"
+            }`}
+          >
+            <div className={`w-12 h-11 bg-slate-50 rounded-xl grid place-items-center font-black ${m.color}`}>
+              {m.key === "wallet" ? (
+                <Wallet size={24} strokeWidth={2.2} />
+              ) : m.key === "bank" ? (
+                <Landmark size={24} strokeWidth={2.2} />
+              ) : (
+                m.symbol
+              )}
+            </div>
+            <span className="flex-1 min-w-0">
+              <strong className="block text-sm text-slate-900">{m.name}</strong>
+              <span className="block text-[11px] text-slate-500 truncate">{m.desc}</span>
+            </span>
+            <div
+              className={`w-5 h-5 rounded-full border-2 grid place-items-center ${
+                method === m.key ? "border-blue-600" : "border-slate-300"
+              }`}
+            >
+              {method === m.key && <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />}
+            </div>
+          </button>
+        ))}
       </section>
       <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 space-y-3">
         <h3 className="font-extrabold text-sm">Chi tiết giá tạm tính</h3>

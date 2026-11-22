@@ -27,7 +27,7 @@ export type Booking = {
   arrivalExpiresAt?: number; // timestamp
   enteredAt?: number; // timestamp
   exitedAt?: number; // timestamp
-  paymentMethod?: "vnpay" | "bank" | "momo" | "card";
+  paymentMethod?: "vnpay" | "bank" | "momo" | "card" | "wallet";
   createdAt: number;
 };
 
@@ -108,8 +108,8 @@ type StoreState = {
   setBookingHours: (hours: number, startTime?: string, endTime?: string) => void;
   isDemo: boolean;
   setDemo: (val: boolean) => void;
-  lastPaymentMethod: "vnpay" | "bank" | "momo" | "card" | null;
-  payDeposit: (method: "vnpay" | "bank" | "momo" | "card") => void;
+  lastPaymentMethod: "vnpay" | "bank" | "momo" | "card" | "wallet" | null;
+  payDeposit: (method: "vnpay" | "bank" | "momo" | "card" | "wallet") => void;
   cancelBooking: () => void;
   releaseSpot: () => void;
   completeBooking: () => void;
