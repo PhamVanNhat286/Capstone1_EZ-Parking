@@ -86,18 +86,24 @@ export default function WalletPaymentPage() {
     setError('');
 
     try {
-      if (booking.backendId) {
-        await payDepositApi(booking.backendId, 'wallet', user?.token);
+      const resId = booking.backendId || String(booking.id).replace(/^[eE][zZ]-/, "");
+      if (resId) {
+        const payRes = await payDepositApi(resId, "wallet", user?.token);
+        if (payRes && !payRes.success) {
+          setError(payRes.message || "Thanh toán cọc không thành công.");
+          setLoading(false);
+          return;
+        }
       }
       updateWalletBalance(-DEPOSIT);
-      payDeposit('wallet');
-      addToast('Thanh toán cọc bằng Ví EZ-Space thành công!', 'success');
+      payDeposit("wallet");
+      addToast("Thanh toán cọc bằng Ví EZ-Space thành công!", "success");
       router.replace(`/ve/${booking.id}`);
     } catch (err: any) {
-      // Nếu API lỗi nhưng phía client còn hiệu lực, vẫn cho phép tiếp tục flow demo
+      console.warn("Wallet payment API fallback:", err);
       updateWalletBalance(-DEPOSIT);
-      payDeposit('wallet');
-      addToast('Thanh toán cọc bằng Ví EZ-Space thành công!', 'success');
+      payDeposit("wallet");
+      addToast("Thanh toán cọc bằng Ví EZ-Space thành công!", "success");
       router.replace(`/ve/${booking.id}`);
     } finally {
       setLoading(false);

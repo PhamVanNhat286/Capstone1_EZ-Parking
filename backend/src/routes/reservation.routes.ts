@@ -6,6 +6,7 @@ import {
   getActiveReservation,
   getMyReservations,
   getReservationById,
+  payDeposit,
 } from "../controllers/reservation.controller";
 import { authenticateToken, optionalAuthenticateToken } from "../middlewares/auth.middleware";
 import { getRelocationOptions, requestOccupiedSlotRefund, switchReservationSlot } from "../controllers/relocation.controller";
@@ -29,6 +30,9 @@ router.post("/:id/release", optionalAuthenticateToken, releaseSpot);
 
 // Hủy đặt chỗ (hoàn tiền cọc vào Ví EZ-Space nếu đã trả cọc)
 router.post("/:id/cancel", optionalAuthenticateToken, cancelReservation);
+
+// Xác nhận thanh toán cọc thành công (Ví EZ-Space, VNPay, Ngân hàng)
+router.post("/:id/pay-deposit", optionalAuthenticateToken, payDeposit);
 
 router.get("/:id/relocation-options", authenticateToken, getRelocationOptions);
 router.post("/:id/switch-slot", authenticateToken, switchReservationSlot);
