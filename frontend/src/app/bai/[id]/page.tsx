@@ -373,7 +373,7 @@ export default function ParkingMapPage() {
         <span className="text-emerald-700">🟢 Trống ({freeCount})</span><span className="text-rose-600">🔴 Đã đỗ ({occupiedCount})</span>
         <span className="text-amber-700">🟡 Giữ ({holdingCount})</span><span className="text-slate-500">⚪ Bảo trì</span>
       </div>
-      <p className="text-[10px] text-slate-500">Giá trên ô là giá tại giờ vào bạn chọn; tổng phí tính theo các giờ đã đặt.</p>
+      <p className="text-[10px] text-slate-500">Đơn giá đỗ xe cố định theo giờ; phí đặt cọc giữ chỗ là 50.000đ.</p>
       <div className="flex overflow-x-auto gap-1.5">
         {([["all", "Tất cả"], ["sedan", "🚗 Sedan"], ["suv", "🚙 SUV"], ["ev", "⚡ EV"]] as const).map(([v, label]) =>
           <button key={v} onClick={() => { setFilter(v); setSpotId(null) }} className={clsx("shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold",
@@ -427,7 +427,7 @@ export default function ParkingMapPage() {
             <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
               <span>{car?.plate}</span>
               <span>·</span>
-              <span>Giá giờ vào: <strong className="text-slate-800">{money(selectedRateInfo.rate)}/giờ</strong></span>
+              <span>Giá đỗ: <strong className="text-slate-800">{money(selectedRateInfo.rate)}/giờ</strong></span>
             </p>
           </div><button onClick={() => setSpotId(null)}><X size={18} className="text-slate-400" /></button></div>
           <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-3">

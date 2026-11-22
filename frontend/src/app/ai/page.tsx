@@ -960,7 +960,7 @@ function AIContent() {
                                           lotId: lot.id,
                                           lotName: lot.name,
                                           slotCode: "A-03",
-                                          deposit: 30000,
+                                          deposit: 50000,
                                         })
                                       }
                                       className="py-2 px-2 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold text-[11px] text-center shadow-sm hover:shadow active:scale-95 transition flex items-center justify-center space-x-1"

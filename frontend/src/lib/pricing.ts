@@ -40,84 +40,52 @@ interface LotPricingConfig {
 }
 
 const LOT_CONFIGS: Record<string, LotPricingConfig> = {
-  // 1. Bãi Hải Châu A (Lê Duẩn)
+  // 1. Bãi Hải Châu A (Lê Duẩn) - 20.000đ/h
   "hai-chau-a": {
     basePrice: 20000,
-    peakPrice: 25000,
-    nightPrice: 10000,
-    peakHours: [
-      { start: 7, end: 9 },    // 07:00 - 09:00 (Sáng)
-      { start: 17, end: 21 },  // 17:00 - 20:59 (Tan tầm & tối)
-    ],
-    nightHours: [
-      { start: 22, end: 6 },   // 22:00 - 06:00
-    ],
+    peakPrice: 20000,
+    nightPrice: 20000,
+    peakHours: [],
+    nightHours: [],
   },
   "1": {
     basePrice: 20000,
-    peakPrice: 25000,
-    nightPrice: 10000,
-    peakHours: [
-      { start: 7, end: 9 },
-      { start: 17, end: 21 },
-    ],
-    nightHours: [
-      { start: 22, end: 6 },
-    ],
+    peakPrice: 20000,
+    nightPrice: 20000,
+    peakHours: [],
+    nightHours: [],
   },
 
-  // 2. Bãi Cầu Rồng (Trần Hưng Đạo)
+  // 2. Bãi Cầu Rồng (Trần Hưng Đạo) - 15.000đ/h
   "cau-rong": {
     basePrice: 15000,
-    peakPrice: 20000,
-    nightPrice: 8000,
-    weekendEventPrice: 25000, // Tối T7, CN xem Cầu Rồng phun lửa (19:00 - 22:00)
-    peakHours: [
-      { start: 7, end: 9 },
-      { start: 17, end: 21 },
-    ],
-    nightHours: [
-      { start: 22, end: 6 },
-    ],
+    peakPrice: 15000,
+    nightPrice: 15000,
+    peakHours: [],
+    nightHours: [],
   },
   "2": {
     basePrice: 15000,
-    peakPrice: 20000,
-    nightPrice: 8000,
-    weekendEventPrice: 25000,
-    peakHours: [
-      { start: 7, end: 9 },
-      { start: 17, end: 21 },
-    ],
-    nightHours: [
-      { start: 22, end: 6 },
-    ],
+    peakPrice: 15000,
+    nightPrice: 15000,
+    peakHours: [],
+    nightHours: [],
   },
 
-  // 3. Sân bay Đà Nẵng T1
+  // 3. Sân bay Đà Nẵng T1 - 15.000đ/h
   "san-bay-t1": {
     basePrice: 15000,
-    peakPrice: 20000,
-    nightPrice: 8000,
-    peakHours: [
-      { start: 6, end: 9 },    // 06:00 - 09:00 (Giờ bay sáng sớm)
-      { start: 15, end: 19 },  // 15:00 - 18:59 (Giờ bay chiều)
-    ],
-    nightHours: [
-      { start: 22, end: 6 },
-    ],
+    peakPrice: 15000,
+    nightPrice: 15000,
+    peakHours: [],
+    nightHours: [],
   },
   "3": {
     basePrice: 15000,
-    peakPrice: 20000,
-    nightPrice: 8000,
-    peakHours: [
-      { start: 6, end: 9 },
-      { start: 15, end: 19 },
-    ],
-    nightHours: [
-      { start: 22, end: 6 },
-    ],
+    peakPrice: 15000,
+    nightPrice: 15000,
+    peakHours: [],
+    nightHours: [],
   },
 };
 
@@ -126,55 +94,16 @@ const LOT_CONFIGS: Record<string, LotPricingConfig> = {
  */
 export function getRateForHour(
   lotId: string,
-  hour: number,
-  fallbackBasePrice: number = 15000,
-  dayOfWeek: number = new Date().getDay()
+  _hour: number,
+  fallbackBasePrice: number = 20000,
+  _dayOfWeek: number = new Date().getDay()
 ): HourlyRateResult {
   const normId = String(lotId).toLowerCase();
-  const config = LOT_CONFIGS[normId] || {
-    basePrice: fallbackBasePrice,
-    peakPrice: Math.round(fallbackBasePrice * 1.3),
-    nightPrice: Math.round(fallbackBasePrice * 0.5),
-    peakHours: [
-      { start: 7, end: 9 },
-      { start: 17, end: 21 },
-    ],
-    nightHours: [{ start: 22, end: 6 }],
-  };
+  const config = LOT_CONFIGS[normId];
+  const rate = config ? config.basePrice : fallbackBasePrice;
 
-  // 1. Kiểm tra sự kiện cuối tuần đặc biệt (Bãi Cầu Rồng tối T7 & CN: 19h - 22h)
-  const isWeekend = dayOfWeek === 0 || dayOfWeek === 6; // 0 = Chủ Nhật, 6 = Thứ Bảy
-  if (config.weekendEventPrice && isWeekend && hour >= 19 && hour < 22) {
-    return {
-      rate: config.weekendEventPrice,
-      tier: "PEAK",
-      label: "Sự kiện Cầu Rồng",
-    };
-  }
-
-  // 2. Kiểm tra giờ đêm (22h - 6h)
-  const isNight = hour >= 22 || hour < 6;
-  if (isNight) {
-    return {
-      rate: config.nightPrice,
-      tier: "NIGHT",
-      label: "Giờ đêm tiết kiệm",
-    };
-  }
-
-  // 3. Kiểm tra giờ cao điểm
-  const isPeak = config.peakHours.some((p) => hour >= p.start && hour < p.end);
-  if (isPeak) {
-    return {
-      rate: config.peakPrice,
-      tier: "PEAK",
-      label: "Giờ cao điểm",
-    };
-  }
-
-  // 4. Mặc định là giờ tiêu chuẩn
   return {
-    rate: config.basePrice,
+    rate,
     tier: "STANDARD",
     label: "Giờ tiêu chuẩn",
   };

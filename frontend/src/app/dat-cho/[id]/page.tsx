@@ -119,7 +119,7 @@ export default function CheckoutPage() {
       <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 space-y-3">
         <h3 className="font-extrabold text-sm">Chi tiết giá tạm tính</h3>
         <div className="text-xs text-slate-600 flex justify-between items-center">
-          <span>{feeDetails.isCrossTier ? "Đơn giá bình quân" : "Đơn giá áp dụng"}</span>
+          <span>Đơn giá áp dụng</span>
           <span className="font-bold text-slate-800">
             {money(feeDetails.averageRate)}/giờ
           </span>
@@ -129,18 +129,23 @@ export default function CheckoutPage() {
           <strong>{hours} giờ</strong>
         </div>
         <div className="border-t border-dashed border-slate-200 pt-3 flex justify-between items-center text-sm">
-          <span>Tổng phí dự kiến</span>
+          <span>Tổng phí dự kiến ({hours} giờ x {money(feeDetails.averageRate)})</span>
           <strong className="text-base font-black text-blue-700">{money(feeDetails.totalFee)}</strong>
         </div>
         <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 flex justify-between items-center">
           <div>
             <p className="font-extrabold text-xs text-blue-900">Tiền cọc thanh toán ngay</p>
-            <p className="text-[10px] text-blue-700">Được khấu trừ khi trả xe</p>
+            <p className="text-[10px] text-blue-700">Được khấu trừ 100% khi trả xe</p>
           </div>
           <strong className="text-xl text-blue-700">{money(DEPOSIT)}</strong>
         </div>
-        <p className="text-[11px] text-slate-500 flex gap-1">
-          <Info size={14} className="shrink-0"/> Phí còn lại dự kiến: {money(Math.max(0, feeDetails.totalFee - DEPOSIT))}. Giá thực tế tính khi ra bãi theo quy định của bãi.
+        <p className="text-[11px] text-slate-500 flex items-start gap-1">
+          <Info size={14} className="shrink-0 mt-0.5"/>
+          <span>
+            {feeDetails.totalFee <= DEPOSIT
+              ? `Phí còn lại cần trả: 0đ (Tiền cọc ${money(DEPOSIT)} đã đủ cho ${hours} giờ đỗ, bãi xe sẽ hoàn lại ${money(DEPOSIT - feeDetails.totalFee)} khi bạn trả xe).`
+              : `Phí thanh toán thêm khi xuất bãi: ${money(feeDetails.totalFee - DEPOSIT)} (đã trừ cọc ${money(DEPOSIT)}).`}
+          </span>
         </p>
       </section>
       <label className="flex gap-2.5 text-xs leading-5 text-slate-600 px-1 cursor-pointer"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="accent-blue-600 mt-1 w-4 h-4 shrink-0"/><span>Tôi đồng ý với chính sách đặt cọc của EZ-Parking và hiểu rằng có thể mất cọc khi đến quá hạn.</span></label>

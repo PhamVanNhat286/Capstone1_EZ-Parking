@@ -792,7 +792,7 @@ function ExploreContent() {
                     className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 text-white font-bold text-xs shadow-md shadow-amber-500/20 flex items-center justify-center gap-1.5 transition active:scale-95"
                   >
                     <CreditCard size={14} />
-                    Thanh toán cọc (20k)
+                    Thanh toán cọc (50k)
                   </Link>
                 </div>
               </div>
