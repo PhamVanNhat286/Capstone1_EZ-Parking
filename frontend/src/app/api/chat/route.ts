@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { lots } from "@/lib/mock/lots";
 import { getFallbackResponse, calculateDistance } from "@/lib/ai/fallback";
+import { getCurrentLotRate } from "@/lib/pricing";
 
 export async function POST(req: Request) {
   try {
@@ -30,6 +31,7 @@ export async function POST(req: Request) {
       if (userLocation && typeof userLocation.latitude === "number" && typeof userLocation.longitude === "number") {
         distanceKm = calculateDistance(userLocation.latitude, userLocation.longitude, l.latitude, l.longitude);
       }
+      const activeRate = getCurrentLotRate(l.id, l.price);
       return {
         id: l.id,
         name: l.name,
@@ -39,7 +41,9 @@ export async function POST(req: Request) {
         longitude: l.longitude,
         distanceKm: distanceKm !== null ? `${distanceKm} km` : "Chưa có GPS",
         distanceValue: distanceKm ?? 9999,
-        pricePerHour: l.price,
+        pricePerHour: activeRate.rate,
+        pricingTierLabel: activeRate.label,
+        basePricePerHour: l.price,
         totalSlots: l.total,
         availableSlots: l.available.total,
         slotsByType: {
@@ -85,10 +89,10 @@ Chính sách & Quy định EZ-Space:
 - Loại xe hỗ trợ: Sedan, SUV, Xe điện (EV - có trụ sạc).
 
 QUY TẮC ĐỒNG BỘ TUYỆT ĐỐI GIỮA TEXT VÀ CARDS:
-- Bãi xe được nhắc tên, địa chỉ, khoảng cách và giá tiền trong "text" BẮT BUỘC phải khớp 100% với "lotId" trong mảng "cards"!
-- Nếu trong "text" nói về "Bãi Cầu Rồng" (giá 15.000 đ/giờ) -> "lotId" BẮT BUỘC là 'cau-rong'.
-- Nếu trong "text" nói về "Bãi Hải Châu A" (giá 20.000 đ/giờ) -> "lotId" BẮT BUỘC là 'hai-chau-a'.
-- Nếu trong "text" nói về "Sân bay Đà Nẵng T1" (giá 15.000 đ/giờ) -> "lotId" BẮT BUỘC là 'san-bay-t1'.
+- Bãi xe được nhắc tên, địa chỉ, khoảng cách và giá tiền trong "text" BẮT BUỘC phải khớp 100% với "lotId" trong mảng "cards", dùng đúng "pricePerHour" theo khung giờ hiện tại trong dữ liệu!
+- Nếu trong "text" nói về "Bãi Cầu Rồng" -> "lotId" BẮT BUỘC là 'cau-rong'.
+- Nếu trong "text" nói về "Bãi Hải Châu A" -> "lotId" BẮT BUỘC là 'hai-chau-a'.
+- Nếu trong "text" nói về "Sân bay Đà Nẵng T1" -> "lotId" BẮT BUỘC là 'san-bay-t1'.
 - TUYỆT ĐỐI KHÔNG ĐƯỢC: Nói một bãi trong "text" mà lại trả về card của bãi khác.
 
 YÊU CẦU ĐỊNH DẠNG TRẢ VỀ:

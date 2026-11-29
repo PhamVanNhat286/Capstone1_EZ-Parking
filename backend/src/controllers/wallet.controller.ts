@@ -175,7 +175,7 @@ export const topup = async (req: AuthRequest, res: Response): Promise<void> => {
       `INSERT INTO wallet_transactions (user_id, amount, type, status, description)
        VALUES ($1, $2, 'TOPUP', 'success', $3)
        RETURNING *`,
-      [userId, topupAmount, `Nạp tiền vào ví EZ-Space (+${topupAmount.toLocaleString("vi-VN")}đ)`]
+      [userId, topupAmount, "Nạp tiền vào ví EZ-Space"]
     );
 
     await client.query("COMMIT");

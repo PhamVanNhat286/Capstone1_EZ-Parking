@@ -11,6 +11,31 @@ export function formatBookingTime(value?: string | null): string {
   return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+export function formatBookingRange(start?: string | null, end?: string | null): string {
+  const from = parseBookingTime(start);
+  const to = parseBookingTime(end);
+  if (!from || !to) return `${formatBookingTime(start)} → ${formatBookingTime(end)}`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const fromTime = `${pad(from.getHours())}:${pad(from.getMinutes())}`;
+  const toTime = `${pad(to.getHours())}:${pad(to.getMinutes())}`;
+  const sameDay =
+    from.getFullYear() === to.getFullYear() &&
+    from.getMonth() === to.getMonth() &&
+    from.getDate() === to.getDate();
+
+  if (sameDay) {
+    return `${fromTime} → ${toTime} · ${pad(from.getDate())}/${pad(from.getMonth() + 1)}/${from.getFullYear()}`;
+  }
+  const sameYear = from.getFullYear() === to.getFullYear();
+  const fromDate = sameYear
+    ? `${pad(from.getDate())}/${pad(from.getMonth() + 1)}`
+    : `${pad(from.getDate())}/${pad(from.getMonth() + 1)}/${from.getFullYear()}`;
+  const toDate = sameYear
+    ? `${pad(to.getDate())}/${pad(to.getMonth() + 1)}`
+    : `${pad(to.getDate())}/${pad(to.getMonth() + 1)}/${to.getFullYear()}`;
+  return `${fromTime} (${fromDate}) → ${toTime} (${toDate})`;
+}
+
 export function bookingDuration(start?: string | null, end?: string | null) {
   const from = parseBookingTime(start);
   const to = parseBookingTime(end);

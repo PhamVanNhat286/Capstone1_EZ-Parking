@@ -184,7 +184,7 @@ export default function CheckoutPage() {
       <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 space-y-3">
         <h3 className="font-extrabold text-sm">Chi tiết giá tạm tính</h3>
         <div className="text-xs text-slate-600 flex justify-between items-center">
-          <span>Đơn giá áp dụng</span>
+          <span>{feeDetails.isCrossTier ? "Đơn giá bình quân" : `Đơn giá (${feeDetails.summaryLabel})`}</span>
           <span className="font-bold text-slate-800">
             {money(feeDetails.averageRate)}/giờ
           </span>
@@ -194,7 +194,7 @@ export default function CheckoutPage() {
           <strong>{hours} giờ</strong>
         </div>
         <div className="border-t border-dashed border-slate-200 pt-3 flex justify-between items-center text-sm">
-          <span>Tổng phí dự kiến ({hours} giờ x {money(feeDetails.averageRate)})</span>
+          <span>{feeDetails.isCrossTier ? `Tổng phí dự kiến (${hours} giờ · lũy tiến)` : `Tổng phí dự kiến (${hours} giờ x ${money(feeDetails.averageRate)})`}</span>
           <strong className="text-base font-black text-blue-700">{money(feeDetails.totalFee)}</strong>
         </div>
         <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 flex justify-between items-center">

@@ -6,7 +6,7 @@ import { ArrowLeft, CheckCircle2, Clock3, Info, LoaderCircle, ShieldCheck, Walle
 import { useStore } from '@/store';
 import { lots } from '@/lib/mock/lots';
 import { getLotByIdApi, payDepositApi } from '@/lib/api';
-import { formatBookingTime } from '@/lib/booking-time';
+import { formatBookingRange } from '@/lib/booking-time';
 import { calculateDetailedFee } from '@/lib/pricing';
 
 const DEPOSIT = 50_000;
@@ -40,8 +40,7 @@ export default function WalletPaymentPage() {
   );
 
   const vehicle = vehicles.find((item) => item.id === booking?.vehicleId);
-  const startTime = formatBookingTime(booking?.startTime);
-  const endTime = formatBookingTime(booking?.endTime);
+  const parkingTimeRange = formatBookingRange(booking?.startTime, booking?.endTime);
 
   const remaining = booking?.status === 'holding' ? Math.max(0, Math.ceil((booking.holdExpiresAt - now) / 1000)) : 0;
   const hasEnoughBalance = walletBalance >= DEPOSIT;
@@ -205,9 +204,9 @@ export default function WalletPaymentPage() {
             <span>Biển số xe</span>
             <strong className="text-slate-900">{vehicle?.plate || 'Chưa rõ biển số'}</strong>
           </div>
-          <div className="flex justify-between text-slate-600 text-xs">
-            <span>Thời gian vào - ra</span>
-            <strong className="text-slate-900 text-right">{startTime} → {endTime}</strong>
+          <div className="flex justify-between gap-3 text-slate-600 text-xs">
+            <span className="shrink-0">Thời gian đỗ</span>
+            <strong className="text-slate-900 text-right tabular-nums">{parkingTimeRange}</strong>
           </div>
           <div className="flex justify-between text-slate-600 text-xs">
             <span>Thời lượng dự kiến</span>

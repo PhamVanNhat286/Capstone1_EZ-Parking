@@ -4,16 +4,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  ArrowDown, BatteryCharging, CarFront, Check, CheckCircle2,
-  ChevronLeft, ChevronRight, Clock3, Heart, MapPin, Minus, Plus,
-  RefreshCw, Sparkles, X, Zap,
+  BatteryCharging, CarFront, CheckCircle2,
+  ChevronLeft, ChevronRight, Clock3, Heart, Map as MapIcon, MapPin,
+  RefreshCw, Search, Sparkles, X, Zap,
 } from "lucide-react";
 import { getLotByIdApi, getLotSlotsApi, holdSpotApi } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
+import { getMockSpots, type SpotView } from "@/lib/mock/spots";
 import { clsx } from "clsx";
 import { useStore, type Vehicle } from "@/store";
-import ParkingSpotCard, { type Spot, type Kind, type Status } from "@/components/parking/ParkingSpotCard";
-import TimeInput24h from "@/components/ui/TimeInput24h";
+import { type Spot, type Kind, type Status } from "@/components/parking/ParkingSpotCard";
+import SpotListCard, { SpotCardSkeleton } from "@/components/parking/SpotListCard";
+import SpotSearchSheet, { type SpotSearch } from "@/components/parking/SpotSearchSheet";
+import LotMapModal from "@/components/parking/LotMapModal";
+import BottomSheet from "@/components/ui/BottomSheet";
+import { KIND_LABEL, conflictsWith, fmtDay, fmtHm, kindFits } from "@/lib/spot-utils";
 import { calculateDetailedFee, getRateForHour } from "@/lib/pricing";
 import { bookingDuration, formatBookingTime } from "@/lib/booking-time";
 import dayjs from "dayjs";
@@ -25,7 +30,7 @@ import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 const money = (n: number) => Math.round(n).toLocaleString("vi-VN") + "đ";
 const DEPOSIT = 50000;
 
-function normalizeSlot(s: any): Spot {
+function normalizeSlot(s: any): SpotView {
   const type: Kind = s.type === "ev" || s.type === "suv" ? s.type : "sedan";
   const status: Status = s.status === "available" || s.status === "empty" ? "empty"
     : s.status === "occupied" || s.status === "holding" ? s.status : "disabled";
@@ -33,8 +38,17 @@ function normalizeSlot(s: any): Spot {
     id: String(s.id), dbId: s.dbId, type, status,
     rowIndex: s.rowIndex, colIndex: s.colIndex, nearExit: !!s.isElevator,
     bookedIntervals: Array.isArray(s.bookedIntervals) ? s.bookedIntervals : [],
+    plate: s.plate || s.licensePlate || s.license_plate || undefined,
+    floor: s.floor || undefined,
   };
 }
+function carKind(car: Vehicle | null, charge: boolean | null): Kind {
+  if (!car) return "sedan";
+  if (car.type === "SUV") return "suv";
+  if (car.type === "EV") return charge === false ? (car.evBodyType === "Sedan" ? "sedan" : "suv") : "ev";
+  return "sedan";
+}
+type StatusFilter = "empty" | "occupied" | "holding" | null;
 function isSuitable(spot: Spot, car: Vehicle | null, charge: boolean | null) {
   if (!car) return false;
   if (car.type === "SUV") return spot.type === "suv";
@@ -83,7 +97,14 @@ export default function ParkingMapPage() {
   const justReservedSpotRef = useRef<string | null>(null);
 
   const [lot, setLot] = useState({ name: fallbackLot.name, address: fallbackLot.address, price: fallbackLot.price });
-  const [spots, setSpots] = useState<Spot[]>([]);
+  const [spots, setSpots] = useState<SpotView[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [usingMock, setUsingMock] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("empty");
+  const [search, setSearch] = useState<SpotSearch | null>(null);
+  const [showSearch, setShowSearch] = useState(false);
+  const [showMap, setShowMap] = useState(false);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"choose" | "charge" | null>(null);
@@ -92,9 +113,6 @@ export default function ParkingMapPage() {
   const [spotId, setSpotId] = useState<string | null>(null);
   const [startTime, setStartTime] = useState<string>(getInitialStartTime);
   const [endTime, setEndTime] = useState<string>(() => new Date(new Date(startTime).getTime() + 120 * 60_000).toISOString());
-  const [area, setArea] = useState<"all" | "left" | "right">("all");
-  const [filter, setFilter] = useState<"all" | Kind>("all");
-  const [zoom, setZoom] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showLotSchedule, setShowLotSchedule] = useState(false);
@@ -145,12 +163,15 @@ export default function ParkingMapPage() {
     setIsRefreshing(true);
     try {
       const [apiSpots, apiLot] = await Promise.all([getLotSlotsApi(lotId, user?.token), getLotByIdApi(lotId)]);
-      if (apiSpots !== null) {
+      if (apiSpots !== null && apiSpots.length > 0) {
         setSpots(apiSpots.map(normalizeSlot));
+        setUsingMock(false);
         setLoadError(null);
       } else {
-        setSpots([]);
-        setLoadError("Không tải được ô đỗ từ máy chủ. Vui lòng kiểm tra backend rồi thử lại.");
+        // Backend chưa có dữ liệu / không phản hồi → dùng dữ liệu mẫu
+        setSpots((prev) => (prev.length && !prev[0].dbId ? prev : getMockSpots(lotId)));
+        setUsingMock(true);
+        setLoadError(null);
       }
       if (apiLot) {
         const rate = Number(Array.isArray(apiLot.pricing_rules) ? apiLot.pricing_rules[0]?.hourly_rate : 0);
@@ -161,10 +182,12 @@ export default function ParkingMapPage() {
       }
     } catch (e) {
       console.warn("Auto refresh error:", e);
-      setSpots([]);
-      setLoadError(e instanceof Error ? e.message : "Không tải được ô đỗ từ máy chủ. Vui lòng thử lại.");
+      setSpots((prev) => (prev.length && !prev[0].dbId ? prev : getMockSpots(lotId)));
+      setUsingMock(true);
+      setLoadError(null);
     } finally {
       setIsRefreshing(false);
+      setLoaded(true);
     }
   }, [lotId, fallbackLot.name, fallbackLot.address, fallbackLot.price, user?.token]);
 
@@ -172,6 +195,8 @@ export default function ParkingMapPage() {
     setSpotId(null);
     setLot({ name: fallbackLot.name, address: fallbackLot.address, price: fallbackLot.price });
     setSpots([]);
+    setLoaded(false);
+    setSearch(null);
     setLoadError(null);
   }, [lotId, fallbackLot.name, fallbackLot.address, fallbackLot.price]);
 
@@ -209,16 +234,78 @@ export default function ParkingMapPage() {
   const freeCount = displayed.filter((s) => s.status === "empty").length;
   const occupiedCount = displayed.filter((s) => s.status === "occupied").length;
   const holdingCount = displayed.filter((s) => s.status === "holding").length;
-  const rows = useMemo(() => {
-    const ordered = [...displayed].sort((a, b) =>
-      (a.rowIndex ?? 0) - (b.rowIndex ?? 0) || (a.colIndex ?? 0) - (b.colIndex ?? 0) || a.id.localeCompare(b.id));
-    const left = ordered.filter((s) => /^A-?/i.test(s.id));
-    const right = ordered.filter((s) => /^B-?/i.test(s.id));
-    const valid = left.length && right.length && left.length + right.length === ordered.length;
-    const a = valid ? left : ordered.filter((_, i) => i % 2 === 0);
-    const b = valid ? right : ordered.filter((_, i) => i % 2 !== 0);
-    return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i] || null, b[i] || null] as const);
-  }, [displayed]);
+
+  // ===== Danh sách card ô đỗ (lọc theo chip trạng thái + bộ lọc kính lúp) =====
+  const listItems = useMemo(() => {
+    const items = [...displayed]
+      .filter((s) => !search || kindFits(s.type, search.kind))
+      .filter((s) => !statusFilter || s.status === statusFilter)
+      .map((s) => {
+        const conflict = conflictsWith(s, search).length > 0;
+        const suitable = isSuitable(s, car, needsCharging);
+        // Khi lọc theo giờ tương lai, ô đang có xe lúc này vẫn có thể trống trong khung đã chọn
+        const freeInWindow = search ? s.status !== "disabled" && !conflict && (s.status === "empty" || new Date(search.start).getTime() > Date.now() + 3600_000) : s.status === "empty";
+        const bookable = freeInWindow && suitable && !!car;
+        const reason = bookable ? undefined
+          : s.status === "disabled" ? "Ô đang bảo trì"
+            : !car ? "Chọn xe để đặt ô"
+              : undefined;
+        return { spot: s, conflict, bookable, reason };
+      });
+    return items.sort((a, b) =>
+      Number(b.bookable) - Number(a.bookable) ||
+      Number(a.conflict) - Number(b.conflict) ||
+      (a.spot.rowIndex ?? 0) - (b.spot.rowIndex ?? 0) || (a.spot.colIndex ?? 0) - (b.spot.colIndex ?? 0) ||
+      a.spot.id.localeCompare(b.spot.id));
+  }, [displayed, search, statusFilter, car, needsCharging]);
+
+  const scrollToSpot = useCallback((id: string) => {
+    setHighlightId(id);
+    window.setTimeout(() => {
+      document.getElementById(`spot-card-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+    window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 2200);
+  }, []);
+
+  function handleConflictTap(id: string) {
+    toast("Ô này đã có người đặt, vui lòng chọn ô khác", "error");
+    const idx = listItems.findIndex((x) => x.spot.id === id);
+    const next = listItems.slice(idx + 1).find((x) => x.bookable) || listItems.find((x) => x.bookable);
+    if (next) scrollToSpot(next.spot.id);
+  }
+
+  function handleMapPick(id: string) {
+    setShowMap(false);
+    const target = displayed.find((s) => s.id === id);
+    if (!target) return;
+    // Bỏ lọc nếu ô bị ẩn để người dùng thấy được card
+    if (statusFilter && target.status !== statusFilter) setStatusFilter(null);
+    if (search && !kindFits(target.type, search.kind)) setSearch(null);
+    scrollToSpot(id);
+  }
+
+  function applySearch(next: SpotSearch) {
+    setSearch(next);
+    setStatusFilter(null);
+    setStartTime(next.start);
+    setEndTime(next.end);
+    setSpotId(null);
+    setShowSearch(false);
+    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function bookSpot(s: Spot) {
+    if (search && new Date(search.start).getTime() >= Date.now()) {
+      setStartTime(search.start);
+      setEndTime(search.end);
+    } else if (new Date(startTime).getTime() < Date.now()) {
+      const next = getInitialStartTime();
+      const prevDur = Math.max(3600_000, new Date(endTime).getTime() - new Date(startTime).getTime());
+      setStartTime(next);
+      setEndTime(new Date(new Date(next).getTime() + prevDur).toISOString());
+    }
+    pickSpot(s);
+  }
 
   useEffect(() => {
     if (!selected) return;
@@ -252,13 +339,20 @@ export default function ParkingMapPage() {
   }
   function chooseBest() {
     if (!best) { toast("Không còn ô trống phù hợp", "error"); return; }
-    setFilter("all"); pickSpot(best);
-    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    if (statusFilter && best.status !== statusFilter) setStatusFilter("empty");
+    if (search && !kindFits(best.type, search.kind)) setSearch(null);
+    setHighlightId(best.id);
+    window.setTimeout(() => {
+      document.getElementById(`spot-card-${best.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
   }
   async function reserve() {
+    if (usingMock && selected && !selected.dbId) {
+      toast("Đang dùng dữ liệu mẫu — kết nối backend để đặt ô thật.", "info"); return;
+    }
     if (!selected || !car || submitting || loadError || !selected.dbId) return;
     if (selected.status === "disabled" || conflictingBookings.length ||
-        (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now())) {
+      (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now())) {
       toast("Ô đã có người đặt trong khoảng giờ này. Hãy chọn giờ khác hoặc ô khác.", "error"); return;
     }
     if (!durationInfo || !startTime || new Date(startTime).getTime() < Date.now() - 60_000) {
@@ -325,17 +419,7 @@ export default function ParkingMapPage() {
     }
   }
 
-  function renderSpot(s: Spot | null, side: "left" | "right") {
-    if (!s) return <div className="h-[98px]" />;
-    const visible = filter === "all" || s.type === filter;
-    return <ParkingSpotCard key={s.id} spot={s} visible={visible}
-      compatible={isSuitable(s, car, needsCharging)} selected={selected?.id === s.id}
-      recommended={best?.id === s.id && !selected} pricePerHour={selectedRateInfo.rate}
-      onSelect={() => pickSpot(s)} />;
-  }
-
   return <div className="relative h-full min-h-[530px] flex flex-col bg-slate-100 text-slate-800 overflow-hidden">
-    <style>{`@keyframes ez-drive { 0% {top:30px;opacity:0} 10% {opacity:1} 85% {opacity:1} 100% {top:calc(100% - 45px);opacity:0} }`}</style>
     <header className="shrink-0 bg-white px-4 pt-3 pb-2 shadow-sm z-20">
       <div className="flex justify-between gap-2 items-center">
         <button onClick={() => router.push("/kham-pha")} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><ChevronLeft size={21} /></button>
@@ -368,68 +452,138 @@ export default function ParkingMapPage() {
       </button>
     </header>
 
-    <div className="shrink-0 bg-white px-3 py-2 border-b border-slate-200 space-y-2 z-10">
-      <div className="flex justify-between items-center gap-1 text-[10px] font-semibold">
-        <span className="text-emerald-700">🟢 Trống ({freeCount})</span><span className="text-rose-600">🔴 Đã đỗ ({occupiedCount})</span>
-        <span className="text-amber-700">🟡 Giữ ({holdingCount})</span><span className="text-slate-500">⚪ Bảo trì</span>
+    {/* ================= THANH CÔNG CỤ ================= */}
+    <div className="shrink-0 bg-white px-3 pt-2.5 pb-2.5 border-b border-slate-200 space-y-2 z-10">
+      {/* Hàng 1: 4 chip tình trạng dàn vừa khít không cần kéo ngang */}
+      <div className="grid grid-cols-4 gap-1.5">
+        {([
+          [null, "Tất cả", displayed.length, "bg-slate-900 border-slate-900 text-white", "bg-slate-100 border-slate-200 text-slate-700"],
+          ["empty", "Trống", freeCount, "bg-emerald-600 border-emerald-600 text-white", "bg-emerald-50 border-emerald-200 text-emerald-700"],
+          ["occupied", "Đã đỗ", occupiedCount, "bg-rose-600 border-rose-600 text-white", "bg-rose-50 border-rose-200 text-rose-600"],
+          ["holding", "Đang giữ", holdingCount, "bg-amber-500 border-amber-500 text-white", "bg-amber-50 border-amber-200 text-amber-700"],
+        ] as const).map(([value, label, count, on, off]) => (
+          <button
+            key={value ?? "all"}
+            type="button"
+            onClick={() => { setStatusFilter((cur) => (value === null ? null : cur === value ? null : value)); setSpotId(null); }}
+            className={clsx("rounded-full border px-1.5 py-1.5 text-[11px] font-bold whitespace-nowrap text-center transition active:scale-95", statusFilter === value ? on : off)}
+          >
+            {label} ({count})
+          </button>
+        ))}
       </div>
-      <p className="text-[10px] text-slate-500">Đơn giá đỗ xe cố định theo giờ; phí đặt cọc giữ chỗ là 50.000đ.</p>
-      <div className="flex overflow-x-auto gap-1.5">
-        {([["all", "Tất cả"], ["sedan", "🚗 Sedan"], ["suv", "🚙 SUV"], ["ev", "⚡ EV"]] as const).map(([v, label]) =>
-          <button key={v} onClick={() => { setFilter(v); setSpotId(null) }} className={clsx("shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold",
-            filter === v ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700")}>{label}</button>)}
+
+      {/* Hàng 2: Tìm ô đỗ (kính lúp) + Sơ đồ bãi (review bãi đỗ) */}
+      <div className="grid grid-cols-2 gap-2">
         <button
-          onClick={() => void refresh()}
-          title="Tự động cập nhật mỗi 5 giây"
-          className="ml-auto bg-slate-100 hover:bg-slate-200 active:scale-95 transition-all rounded-full px-2.5 py-1 text-[10px] font-semibold flex items-center gap-1.5 text-emerald-700"
+          type="button"
+          onClick={() => setShowSearch(true)}
+          className={clsx(
+            "py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95",
+            search ? "bg-blue-600 border-blue-600 text-white shadow-sm" : "bg-slate-50 border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-600"
+          )}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-          <RefreshCw size={12} className={clsx("transition-transform", isRefreshing && "animate-spin text-blue-600")} />
-          <span className="text-[10px] text-slate-500 font-medium">5s</span>
+          <Search size={15} />
+          <span>Tìm ô đỗ</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowMap(true)}
+          className="py-2 px-3 rounded-xl border bg-slate-50 border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-600 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95"
+        >
+          <MapIcon size={15} />
+          <span>Sơ đồ bãi</span>
         </button>
       </div>
+
+      {search && (
+        <div className="flex items-center justify-between gap-2 bg-blue-50 border border-blue-100 rounded-[14px] px-3 py-1.5">
+          <button type="button" onClick={() => setShowSearch(true)} className="text-[11px] font-bold text-blue-800 truncate text-left">
+            {fmtDay(new Date(search.start))} • {fmtHm(new Date(search.start))}–{fmtHm(new Date(search.end))} • {KIND_LABEL[search.kind]}
+          </button>
+          <button type="button" onClick={() => setSearch(null)} aria-label="Xoá bộ lọc" className="shrink-0 w-6 h-6 rounded-full bg-white text-blue-700 flex items-center justify-center active:scale-95">
+            <X size={13} />
+          </button>
+        </div>
+      )}
     </div>
 
-    <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto bg-slate-100 px-3 pt-3 pb-3">
-      <div className="flex justify-between items-center gap-2 mb-2 text-[10px] font-semibold">
-        <span className="bg-white border border-slate-200 rounded-lg px-2 py-1.5">↕ Lối đi · Thang máy</span>
-        <button type="button" onClick={() => { setScheduleSpotId(null); setShowLotSchedule(true); }} className="rounded-lg px-2.5 py-1.5 border bg-white text-blue-700 border-slate-200 hover:bg-blue-50">Xem lịch cả bãi</button>
-      </div>
-      <div className="relative bg-slate-200 rounded-2xl border border-slate-300 p-2.5 overflow-hidden shadow-inner">
-        <div className="absolute left-1/2 top-0 bottom-0 w-12 -translate-x-1/2 bg-slate-300 border-x-2 border-dashed border-white flex flex-col items-center justify-between py-4 pointer-events-none">
-          <span className="text-[9px] bg-white rounded px-1 font-black text-blue-700">VÀO</span>
-          <span style={{ animation: "ez-drive 12s linear infinite" }} className="absolute left-1/2 -translate-x-1/2 top-8 w-4 h-8 bg-blue-600 rounded shadow border border-white flex flex-col items-center p-0.5">
-            <span className="bg-sky-200 h-1 w-3 rounded" /></span>
-          <span className="rounded-full bg-white border border-rose-500 w-6 h-6 flex items-center justify-center text-[10px] font-black">5</span>
-          <ArrowDown size={18} className="text-white" /><span className="text-[9px] bg-white rounded px-1 text-rose-600 font-black">RA</span>
+    {/* ================= DANH SÁCH CARD Ô ĐỖ ================= */}
+    <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto bg-slate-100 px-3 pt-3 pb-3 space-y-2.5">
+      {!loaded ? (
+        <>{[0, 1, 2].map((i) => <SpotCardSkeleton key={i} />)}</>
+      ) : listItems.length === 0 ? (
+        <div className="bg-white rounded-[22px] border border-slate-200 p-6 text-center space-y-3">
+          <p className="text-sm font-semibold text-slate-600">{loadError || "Không có ô phù hợp, thử đổi giờ hoặc loại xe"}</p>
+          <button type="button" onClick={() => setShowSearch(true)} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[14px] bg-blue-600 text-white text-xs font-bold active:scale-95 transition">
+            <Search size={14} /> Mở bộ lọc tìm ô
+          </button>
         </div>
-        <div className="relative z-10 space-y-2.5 transition-transform" style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}>
-          {rows.map(([a, b], i) => <div key={i} className="grid grid-cols-[minmax(0,1fr)_48px_minmax(0,1fr)] gap-1 items-center">
-            {renderSpot(a, "left")}<div />{renderSpot(b, "right")}</div>)}
-          {rows.length === 0 && <p className="bg-white rounded-xl text-center p-5 text-sm">{loadError || (isRefreshing ? "Đang tải ô đỗ..." : "Bãi này chưa có ô đỗ.")}</p>}
+      ) : (
+        listItems.map(({ spot, conflict, bookable, reason }) => (
+          <SpotListCard
+            key={spot.id}
+            spot={spot}
+            pricePerHour={selectedRateInfo.rate}
+            bookable={bookable}
+            reason={reason}
+            conflict={conflict}
+            highlighted={highlightId === spot.id}
+            selected={selected?.id === spot.id}
+            onBook={() => bookSpot(spot)}
+            onConflictTap={() => handleConflictTap(spot.id)}
+          />
+        ))
+      )}
+      {loaded && best && !selected && (
+        <div className="sticky bottom-1 flex justify-center pt-1 pointer-events-none">
+          <button onClick={chooseBest} className="pointer-events-auto text-white bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2.5 rounded-full shadow-lg text-xs font-black flex items-center gap-1 active:scale-95 transition">
+            <Sparkles size={14} className="text-amber-300" /> Gợi ý ô tốt nhất
+          </button>
         </div>
-      </div>
-      <div className="sticky bottom-2 flex justify-between gap-2 items-center mt-3 z-20 pointer-events-none">
-        <button onClick={chooseBest} className="pointer-events-auto text-white bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-2.5 rounded-full shadow-lg text-xs font-black flex items-center gap-1"><Sparkles size={14} className="text-amber-300" /> Gợi ý ô tốt nhất</button>
-        <div className="pointer-events-auto bg-white border border-slate-200 rounded-full p-1 flex shadow-md items-center">
-          <button onClick={() => setZoom(v => Math.min(1.2, +(v + .1).toFixed(1)))} className="w-7 h-7 flex items-center justify-center"><Plus size={15} /></button>
-          <button onClick={() => setZoom(v => Math.max(.8, +(v - .1).toFixed(1)))} className="w-7 h-7 flex items-center justify-center"><Minus size={15} /></button>
-        </div>
-      </div>
+      )}
     </div>
 
-    {selected && (
-      <section className="shrink-0 z-20 max-h-[72dvh] overflow-y-auto bg-white rounded-t-3xl border-t border-slate-200 shadow-xl px-4 pt-4 pb-[calc(14px+env(safe-area-inset-bottom))]">
-        <div className="space-y-3">
-          <div className="flex justify-between items-start"><div>
-            <p className="flex gap-2 items-center"><b className="text-xl">{selected.id}</b><span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-lg font-bold">{nameOf(selected.type)}</span>
-              <span className="text-emerald-700 text-[10px] font-bold flex gap-1 items-center"><CheckCircle2 size={13} /> Phù hợp xe</span></p>
-            <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
+    <SpotSearchSheet
+      isOpen={showSearch}
+      onClose={() => setShowSearch(false)}
+      spots={displayed}
+      defaultKind={carKind(car, needsCharging)}
+      current={search}
+      onApply={applySearch}
+    />
+    <LotMapModal isOpen={showMap} onClose={() => setShowMap(false)} lotName={lot.name} spots={displayed} onPick={handleMapPick} />
+
+    <BottomSheet
+      isOpen={!!selected}
+      onClose={() => setSpotId(null)}
+      title={
+        selected ? (
+          <div>
+            <span className="flex gap-2 items-center flex-wrap">
+              <b className="text-xl">{selected.id}</b>
+              <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-lg font-bold">{nameOf(selected.type)}</span>
+              <span className="text-emerald-700 text-[10px] font-bold flex gap-1 items-center"><CheckCircle2 size={13} /> Phù hợp xe</span>
+            </span>
+            <span className="text-[11px] font-normal text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
               <span>{car?.plate}</span>
               <span>·</span>
-              <span>Giá đỗ: <strong className="text-slate-800">{money(selectedRateInfo.rate)}/giờ</strong></span>
-            </p>
-          </div><button onClick={() => setSpotId(null)}><X size={18} className="text-slate-400" /></button></div>
+              <span>Giá giờ vào: <strong className="text-slate-800">{money(selectedRateInfo.rate)}/giờ</strong></span>
+              {selectedRateInfo.tier !== "STANDARD" && (
+                <span className={clsx(
+                  "text-[10px] font-bold px-1.5 py-0.5 rounded-md",
+                  selectedRateInfo.tier === "NIGHT" ? "bg-indigo-50 text-indigo-700" : "bg-amber-50 text-amber-700"
+                )}>
+                  {selectedRateInfo.label}
+                </span>
+              )}
+            </span>
+          </div>
+        ) : ""
+      }
+    >
+      {selected && (
+        <div className="space-y-4">
           <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-3">
             <div className="flex justify-between items-center">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
@@ -444,13 +598,13 @@ export default function ParkingMapPage() {
               <div className="grid grid-cols-1 gap-2">
                 <DateTimePicker label="Giờ vào" value={startTime ? dayjs(startTime) : null}
                   onChange={(value) => setStartTime(value?.isValid() ? value.toDate().toISOString() : "")}
-                  format="DD/MM/YYYY HH:mm" ampm={false} minutesStep={5} minDateTime={dayjs()} maxDateTime={dayjs().add(30, "day")}
-                  slotProps={{ textField: { size: "small", fullWidth: true } }} />
+                  format="DD/MM/YYYY HH:mm" ampm={false} minutesStep={5} minDateTime={dayjs().startOf("day")} maxDateTime={dayjs().add(30, "day")}
+                  slotProps={{ popper: { sx: { zIndex: 200 } }, dialog: { sx: { zIndex: 200 } }, textField: { size: "small", fullWidth: true, error: false, sx: { "& .MuiOutlinedInput-root": { backgroundColor: "#ffffff", borderRadius: "10px", "& fieldset": { borderColor: "#cbd5e1 !important" }, "&:hover fieldset": { borderColor: "#94a3b8 !important" }, "&.Mui-focused fieldset": { borderColor: "#2563eb !important" } }, "& .MuiInputLabel-root": { color: "#64748b !important" }, "& .MuiInputLabel-root.Mui-focused": { color: "#2563eb !important" } } } }} />
                 <DateTimePicker label="Giờ ra" value={endTime ? dayjs(endTime) : null}
                   onChange={(value) => setEndTime(value?.isValid() ? value.toDate().toISOString() : "")}
                   format="DD/MM/YYYY HH:mm" ampm={false} minutesStep={5}
-                  minDateTime={startTime ? dayjs(startTime).add(1, "hour") : dayjs()}
-                  slotProps={{ textField: { size: "small", fullWidth: true } }} />
+                  minDateTime={startTime ? dayjs(startTime).add(1, "hour") : dayjs().startOf("day")}
+                  slotProps={{ popper: { sx: { zIndex: 200 } }, dialog: { sx: { zIndex: 200 } }, textField: { size: "small", fullWidth: true, error: false, sx: { "& .MuiOutlinedInput-root": { backgroundColor: "#ffffff", borderRadius: "10px", "& fieldset": { borderColor: "#cbd5e1 !important" }, "&:hover fieldset": { borderColor: "#94a3b8 !important" }, "&.Mui-focused fieldset": { borderColor: "#2563eb !important" } }, "& .MuiInputLabel-root": { color: "#64748b !important" }, "& .MuiInputLabel-root.Mui-focused": { color: "#2563eb !important" } } } }} />
               </div>
             </LocalizationProvider>
             {!durationInfo && startTime && endTime && <p role="alert" className="text-xs font-semibold text-rose-600">Thời gian đặt tối thiểu 1 giờ.</p>}
@@ -520,7 +674,9 @@ export default function ParkingMapPage() {
                   </div>
                   {feeDetails.breakdown.map((item, idx) => (
                     <div key={idx} className="flex justify-between items-center text-[11px] text-slate-600">
-                      <span>• {item.hourLabel}</span>
+                      <span>
+                        • {item.hourLabel} <em className="not-italic text-[10px] text-slate-400">({item.label})</em>
+                      </span>
                       <strong className="text-slate-900 font-mono">{money(item.rate)}</strong>
                     </div>
                   ))}
@@ -532,13 +688,13 @@ export default function ParkingMapPage() {
               )}
             </div>
           </div>
-          <button onClick={() => void reserve()} disabled={submitting || !!loadError || !selected.dbId || !durationInfo || !startTime || selected.status === "disabled" || (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now()) || conflictingBookings.length > 0 || new Date(startTime).getTime() < Date.now() - 60_000} className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold rounded-xl flex justify-center items-center gap-2 disabled:opacity-50">
+          <button onClick={() => void reserve()} disabled={submitting || !!loadError || !selected.dbId || !durationInfo || !startTime || selected.status === "disabled" || (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now()) || conflictingBookings.length > 0 || new Date(startTime).getTime() < Date.now() - 60_000} className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold rounded-xl flex justify-center items-center gap-2 shadow-md shadow-blue-500/25 transition active:scale-95 disabled:opacity-50">
             <Clock3 size={16} /> {submitting ? "Đang kiểm tra ô..." : "Tiếp tục đặt chỗ & thanh toán cọc"}</button>
         </div>
-      </section>
-    )}
+      )}
+    </BottomSheet>
 
-    {showLotSchedule && <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-label={scheduleSpotId ? `Lịch đặt ô ${scheduleSpotId}` : "Lịch đặt cả bãi"}>
+    {showLotSchedule && <div className="fixed inset-0 z-[120] bg-slate-950/60 flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-label={scheduleSpotId ? `Lịch đặt ô ${scheduleSpotId}` : "Lịch đặt cả bãi"}>
       <div className="w-full max-w-[430px] max-h-[85dvh] flex flex-col rounded-t-[24px] sm:rounded-[24px] bg-white shadow-2xl overflow-hidden">
         <div className="flex items-start justify-between gap-3 px-4 py-4 border-b border-slate-100">
           <div className="min-w-0"><h2 className="text-base font-bold text-slate-900">{scheduleSpotId ? `Lịch đặt ô ${scheduleSpotId}` : "Lịch đặt cả bãi"}</h2>

@@ -6,7 +6,7 @@ import { X } from "lucide-react";
 type BottomSheetProps = {
   isOpen: boolean;
   onClose: () => void;
-  title: string;
+  title: React.ReactNode;
   children: React.ReactNode;
 };
 

@@ -157,25 +157,7 @@ function PaymentResult() {
   const depositDisplay = payment?.amount_vnd || 50000;
 
   return (
-    <div className="min-h-full flex flex-col bg-[#f1f5f9] text-slate-900 pb-8">
-      {/* Header an toàn trên mobile */}
-      <header className="bg-white sticky top-0 z-20 border-b border-slate-100 px-4 py-3 grid grid-cols-[36px_1fr_36px] items-center shadow-sm">
-        <button
-          aria-label="Quay lại"
-          onClick={() => router.replace('/kham-pha')}
-          className="w-9 h-9 bg-slate-100 rounded-full grid place-items-center active:scale-95 transition-transform"
-        >
-          <ArrowLeft size={19} />
-        </button>
-        <div className="text-center">
-          <h1 className="font-extrabold text-base text-slate-900">Kết quả thanh toán</h1>
-          <p className="text-[11px] text-slate-500">{getMethodTitle()}</p>
-        </div>
-        <div className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-600 grid place-items-center">
-          <ShieldCheck size={18} />
-        </div>
-      </header>
-
+    <div className="min-h-full flex flex-col bg-[#f1f5f9] text-slate-900 pb-6">
       <main className="p-4 space-y-4 max-w-[480px] mx-auto w-full flex-1">
         {/* Banner trạng thái */}
         <section
@@ -305,7 +287,7 @@ function PaymentResult() {
             <div className="flex items-center justify-between">
               <span className="text-slate-500">Mã giao dịch</span>
               <div className="flex items-center gap-1">
-                <strong className="font-mono text-slate-800 text-[11px]">{transactionCode}</strong>
+                <strong className="text-slate-800">{transactionCode}</strong>
                 <button
                   type="button"
                   onClick={() => copyText(transactionCode, 'txCode')}
@@ -341,7 +323,7 @@ function PaymentResult() {
                 className="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl py-4 font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 active:scale-95 transition"
               >
                 <Ticket size={20} />
-                <span>Xem vé đặt chỗ & mã QR</span>
+                <span>Mở vé QR</span>
                 <ArrowRight size={18} />
               </button>
               <button
