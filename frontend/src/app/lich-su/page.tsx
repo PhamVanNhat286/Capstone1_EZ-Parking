@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, Suspense } from "react";
+import { useState, useEffect, useMemo, useRef, Suspense } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
@@ -30,7 +30,7 @@ import { clsx } from "clsx";
 import { QRCodeSVG } from "qrcode.react";
 import { useStore, Booking } from "@/store";
 import { lots, Lot } from "@/lib/mock/lots";
-import { getLotsApi, getReservationsApi } from "@/lib/api";
+import { getLotsApi, getReservationByIdApi, getReservationsApi } from "@/lib/api";
 
 const LOT_NAMES: Record<string, { name: string; address: string }> = {
   "1": { name: "Bãi Hải Châu A", address: "15 Lê Duẩn, Q. Hải Châu, Đà Nẵng" },
@@ -42,6 +42,17 @@ const LOT_NAMES: Record<string, { name: string; address: string }> = {
 };
 
 const DEPOSIT = 50_000;
+
+function qrUnavailableReason(status: string, refundPending: boolean, arrivalExpiresAt?: string | number | null) {
+  if (refundPending) return "Không thể tải mã QR vì vé đang chờ hoàn cọc.";
+  if (status === "refunded") return "Không thể tải mã QR vì vé đã được hoàn cọc.";
+  if (status === "forfeited") return "Không thể tải mã QR vì vé đã quá hạn vào bãi.";
+  if (status === "cancelled") return "Không thể tải mã QR vì vé đã bị hủy.";
+  if (status === "completed") return "Không thể tải mã QR vì lượt đỗ đã hoàn thành.";
+  if (status === "paid" && (!arrivalExpiresAt || new Date(arrivalExpiresAt).getTime() < Date.now())) return "Không thể tải mã QR vì vé đã quá hạn vào bãi.";
+  if (status !== "paid" && status !== "entered") return "Vé chưa có mã QR hợp lệ để tải.";
+  return null;
+}
 
 
 
@@ -59,6 +70,8 @@ function HistoryContent() {
   const [dbReservations, setDbReservations] = useState<any[]>([]);
   const [isLoadingDb, setIsLoadingDb] = useState(false);
   const [dbConnected, setDbConnected] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const historyRequestId = useRef(0);
 
   const activeVehicle = vehicles.find((v) => v.isPrimary) || vehicles[0] || {
     plate: "43A-123.45",
@@ -80,17 +93,34 @@ function HistoryContent() {
 
   // Fetch real reservations from PostgreSQL Database
   const loadHistoryFromApi = async () => {
+    const requestId = ++historyRequestId.current;
+    if (!user?.token) {
+      setDbReservations([]);
+      setDbConnected(false);
+      setHistoryError("Vui lòng đăng nhập để xem lịch sử đặt chỗ.");
+      return;
+    }
     setIsLoadingDb(true);
+    setHistoryError("");
     try {
-      const res = await getReservationsApi(user?.token, historyFilter);
+      const res = await getReservationsApi(user.token, historyFilter);
+      if (requestId !== historyRequestId.current) return;
       if (res && res.success && Array.isArray(res.data)) {
         setDbReservations(res.data);
         setDbConnected(true);
+      } else {
+        setDbReservations([]);
+        setDbConnected(false);
+        setHistoryError(res?.message || "Không tải được lịch sử đặt chỗ. Vui lòng thử lại.");
       }
     } catch (err) {
+      if (requestId !== historyRequestId.current) return;
       console.warn("Không thể tải lịch sử từ CSDL:", err);
+      setDbReservations([]);
+      setDbConnected(false);
+      setHistoryError("Không kết nối được máy chủ. Vui lòng thử lại.");
     } finally {
-      setIsLoadingDb(false);
+      if (requestId === historyRequestId.current) setIsLoadingDb(false);
     }
   };
 
@@ -103,6 +133,40 @@ function HistoryContent() {
 
   // Fullscreen QR Modal state
   const [qrModalItem, setQrModalItem] = useState<any | null>(null);
+  const [qrToDownload, setQrToDownload] = useState<{ payload: string; id: string } | null>(null);
+
+  useEffect(() => {
+    if (!qrToDownload) return;
+    const svg = document.querySelector("#history-qr-download svg");
+    if (!svg) { addToast("Không tạo được mã QR. Vui lòng thử lại.", "error"); setQrToDownload(null); return; }
+    const copy = svg.cloneNode(true) as SVGElement;
+    copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `ve-${qrToDownload.id}.svg`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    addToast("Đã tải mã QR của vé.", "success");
+    setQrToDownload(null);
+  }, [qrToDownload, addToast]);
+
+  const downloadTicketQr = async (item: any) => {
+    try {
+      const result = item.dbId && user?.token ? await getReservationByIdApi(item.dbId, user.token) : null;
+      if (item.dbId && (!result?.success || !result.data)) {
+        addToast("Không kiểm tra được trạng thái vé. Vui lòng thử lại.", "error");
+        return;
+      }
+      const ticket = result?.data;
+      const reason = qrUnavailableReason(ticket?.status || item.status, Boolean(ticket?.refund_pending ?? item.refundPending), ticket?.arrival_expires_at ?? item.arrivalExpiresAt);
+      if (reason) { addToast(reason, "info"); return; }
+      const payload = ticket?.qr_payload || `EZPARKING-DEMO-TICKET|ID=${item.dbId || item.id}|LOT=${item.lotId}|SPOT=${item.spotId}|VEHICLE=${item.vehiclePlate || "UNKNOWN"}`;
+      setQrToDownload({ payload, id: item.id });
+    } catch {
+      addToast("Không kiểm tra được trạng thái vé. Vui lòng thử lại.", "error");
+    }
+  };
 
   // Active reservation countdowns
   const [paidCountdown, setPaidCountdown] = useState(13 * 60 + 20); // 13:20
@@ -160,13 +224,11 @@ function HistoryContent() {
   const displayHistory = useMemo(() => {
     let sourceList: any[] = [];
 
-    if (dbReservations.length > 0) {
+    if (user?.token) {
       sourceList = dbReservations
         .filter((r: any) => {
           // Bỏ các đơn holding (mới bấm giữ chỗ chưa thanh toán)
           if (r.status === "holding") return false;
-          // Bỏ các đơn cancelled mà chưa từng trả cọc (0đ)
-          if (r.status === "cancelled" && !r.arrival_expires_at) return false;
           return true;
         })
         .map((r: any) => {
@@ -178,7 +240,7 @@ function HistoryContent() {
         const totalAmount = Number(r.total_amount) || deposit;
         const isCompleted = r.status === "completed";
         const isForfeited = r.status === "forfeited";
-        const isRefunded = r.status === "refunded" || (r.status === "cancelled" && (r.cancel_reason?.includes("hoàn") || r.cancel_reason?.includes("Ví") || (r.arrival_expires_at && !r.cancel_reason?.includes("mất"))));
+        const isRefunded = r.status === "refunded";
         const isCancelled = r.status === "cancelled" && !isRefunded;
 
         return {
@@ -188,28 +250,31 @@ function HistoryContent() {
           lotName: lotInfo.name,
           lotAddress: lotInfo.address,
           spotId: r.slot_code,
-          vehiclePlate: r.license_plate || activeVehicle.plate,
-          vehicleType: r.vehicle_type || activeVehicle.type,
+          vehiclePlate: r.license_plate || "Chưa rõ biển số",
+          vehicleType: r.vehicle_type || "Chưa rõ",
           status: isRefunded ? "refunded" : r.status,
           isRefunded: isRefunded,
           amount: isRefunded ? deposit : isForfeited ? -deposit : isCompleted ? -totalAmount : 0,
           deposit: deposit,
-          durationText: r.refund_pending ? "Chờ hoàn cọc" : isRefunded ? "Hoàn vào ví" : r.check_in_at && r.check_out_at ? "Hoàn thành" : isForfeited ? "Quá hạn 20p" : isCancelled ? "Chưa cọc" : "Cọc giữ chỗ",
+          durationText: r.refund_pending ? "Chờ hoàn cọc" : isRefunded ? "Đã hoàn cọc" : r.check_in_at && r.check_out_at ? "Hoàn thành" : isForfeited ? "Quá hạn 20p" : isCancelled ? "Đã hủy" : "Cọc giữ chỗ",
           refundPending: Boolean(r.refund_pending),
-          paymentMethod: "vnpay",
+          paymentMethod: r.deposit_provider || null,
           createdAt: new Date(r.created_at).getTime(),
-          checkInTime: r.check_in_at ? new Date(r.check_in_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }) : "14:15",
-          checkOutTime: r.check_out_at ? new Date(r.check_out_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }) : "16:45",
+          depositPaidAt: r.deposit_paid_at,
+          checkInAt: r.check_in_at,
+          checkOutAt: r.check_out_at,
+          checkInTime: r.check_in_at ? new Date(r.check_in_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }) : null,
+          checkOutTime: r.check_out_at ? new Date(r.check_out_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }) : null,
           startTime: r.start_time,
           endTime: r.expected_end_time,
+          arrivalExpiresAt: r.arrival_expires_at,
           isFromDb: true,
         };
       });
-    } else {
+    } else if (!dbConnected) {
       sourceList = history
         .filter((b) => {
           if (b.status === "holding") return false;
-          if (b.status === "cancelled" && !b.arrivalExpiresAt) return false;
           return true;
         })
         .map((b) => {
@@ -220,7 +285,7 @@ function HistoryContent() {
         const veh = vehicles.find((v) => v.id === b.vehicleId) || activeVehicle;
         const isCompleted = b.status === "completed";
         const isForfeited = b.status === "forfeited";
-        const isRefunded = b.status === "refunded" || (b.status === "cancelled" && (b.paymentMethod || b.arrivalExpiresAt));
+        const isRefunded = b.status === "refunded";
         const isCancelled = b.status === "cancelled" && !isRefunded;
         const parkingFee = b.estimatedHours ? b.estimatedHours * 15000 : DEPOSIT;
 
@@ -237,11 +302,16 @@ function HistoryContent() {
           isRefunded: isRefunded,
           amount: isRefunded ? DEPOSIT : isForfeited ? -DEPOSIT : isCompleted ? -parkingFee : 0,
           deposit: DEPOSIT,
-          durationText: isRefunded ? "Hoàn vào ví" : isForfeited ? "Quá hạn 20p" : isCompleted ? "2 giờ" : "Chưa cọc",
-          paymentMethod: b.paymentMethod || "vnpay",
+          durationText: isRefunded ? "Đã hoàn cọc" : isForfeited ? "Quá hạn 20p" : isCompleted ? "Hoàn thành" : "Đã hủy",
+          paymentMethod: b.paymentMethod || null,
           createdAt: b.createdAt,
-          checkInTime: "14:15",
-          checkOutTime: "16:45",
+          checkInTime: null,
+          checkOutTime: null,
+          checkInAt: null,
+          checkOutAt: null,
+          startTime: b.startTime,
+          endTime: b.endTime,
+          arrivalExpiresAt: b.arrivalExpiresAt,
           isFromDb: false,
         };
       });
@@ -270,23 +340,28 @@ function HistoryContent() {
     }
 
     return result;
-  }, [dbReservations, history, historyFilter, searchQuery, activeVehicle, vehicles]);
+  }, [dbReservations, dbConnected, user?.token, history, historyFilter, searchQuery, activeVehicle, vehicles]);
 
   // Statistics from real data
   const totalTrips = displayHistory.length;
+  const completedTrips = displayHistory.filter((item) => item.status === "completed");
+  const tripsThisMonth = completedTrips.filter((item) => {
+    const date = new Date(item.createdAt);
+    const now = new Date();
+    return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
+  }).length;
   const totalSpent = useMemo(() => {
-    return (
-      displayHistory.reduce(
-        (sum, item) =>
-          sum + (item.status === "completed" ? item.amount : item.status === "forfeited" ? Math.abs(item.amount) : 0),
-        0
-      ) + (effectiveActiveBooking && ["paid", "entered"].includes(effectiveActiveBooking.status) ? DEPOSIT : 0)
-    );
-  }, [displayHistory, effectiveActiveBooking]);
+    return displayHistory.reduce((sum, item) =>
+      sum + (["completed", "forfeited"].includes(item.status) ? Math.abs(item.amount) : 0), 0);
+  }, [displayHistory]);
 
   const totalHours = useMemo(() => {
-    return displayHistory.filter((i) => i.status === "completed").length * 2;
-  }, [displayHistory]);
+    return completedTrips.reduce((sum, item) => {
+      const start = new Date(item.checkInAt || item.startTime).getTime();
+      const end = new Date(item.checkOutAt || item.endTime).getTime();
+      return sum + (Number.isFinite(start) && Number.isFinite(end) && end > start ? (end - start) / 3600_000 : 0);
+    }, 0);
+  }, [completedTrips]);
 
   const activeLotInfo = effectiveActiveBooking
     ? LOT_NAMES[String(effectiveActiveBooking.lotId).toLowerCase()] || {
@@ -322,8 +397,7 @@ function HistoryContent() {
 
           <button
             onClick={() => {
-              loadHistoryFromApi();
-              addToast("Đã làm mới lịch sử vé", "success");
+              void loadHistoryFromApi();
             }}
             title="Làm mới"
             aria-label="Làm mới"
@@ -400,14 +474,18 @@ function HistoryContent() {
           })}
         </div>
 
+        {historyError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+          {historyError} {/đăng nhập|token|phiên/i.test(historyError) && <Link href="/dang-nhap?from=%2Flich-su" className="ml-1 font-bold underline">Đăng nhập</Link>}
+        </div>}
+
 
         {/* STATISTICS SUMMARY (3 COLUMNS) - DỮ LIỆU THỰC */}
         <div className="grid grid-cols-3 gap-2">
           <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm text-center">
             <span className="text-[10px] font-semibold text-slate-400 uppercase">Tổng lượt đỗ</span>
-            <div className="text-lg font-black text-slate-900 mt-0.5">{totalTrips} lượt</div>
+            <div className="text-lg font-black text-slate-900 mt-0.5">{completedTrips.length} lượt</div>
             <span className="text-[9px] text-emerald-600 font-bold flex items-center justify-center gap-0.5">
-              <TrendingUp size={10} /> {totalTrips > 0 ? `+${totalTrips} tháng này` : "0 tháng này"}
+              <TrendingUp size={10} /> {tripsThisMonth} tháng này
             </span>
           </div>
 
@@ -419,8 +497,8 @@ function HistoryContent() {
 
           <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm text-center">
             <span className="text-[10px] font-semibold text-slate-400 uppercase">Tổng thời gian</span>
-            <div className="text-lg font-black text-slate-900 mt-0.5">{totalHours} giờ</div>
-            <span className="text-[9px] text-slate-400 font-medium">{totalHours > 0 ? "tiết kiệm 20%" : "--"}</span>
+            <div className="text-lg font-black text-slate-900 mt-0.5">{totalHours.toLocaleString("vi-VN", { maximumFractionDigits: 1 })} giờ</div>
+            <span className="text-[9px] text-slate-400 font-medium">Các lượt hoàn thành</span>
           </div>
         </div>
 
@@ -436,6 +514,7 @@ function HistoryContent() {
             const isForfeited = item.status === "forfeited";
             const isRefunded = item.isRefunded || item.status === "refunded";
             const isCancelled = item.status === "cancelled" && !isRefunded;
+            const isActive = item.status === "paid" || item.status === "entered";
 
             const lotInfo = LOT_NAMES[String(item.lotId).toLowerCase()] || {
               name: item.lotName || "Bãi đỗ xe EZ-Space",
@@ -469,12 +548,14 @@ function HistoryContent() {
                       "w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 border",
                       isRefunded && "bg-emerald-50 text-emerald-600 border-emerald-100",
                       isCompleted && "bg-blue-50 text-blue-600 border-blue-100",
+                      isActive && "bg-blue-50 text-blue-600 border-blue-100",
                       isForfeited && "bg-rose-50 text-rose-600 border-rose-100",
                       isCancelled && "bg-slate-100 text-slate-400 border-slate-200"
                     )}
                   >
                     {isRefunded && <RotateCcw size={18} />}
                     {isCompleted && <Check size={18} />}
+                    {isActive && <Clock size={18} />}
                     {isForfeited && <AlertCircle size={18} />}
                     {isCancelled && <XCircle size={18} />}
                   </div>
@@ -490,11 +571,12 @@ function HistoryContent() {
                           "px-2 py-0.5 rounded-md text-[10px] font-semibold border",
                           isRefunded && "bg-emerald-50 text-emerald-700 border-emerald-200",
                           isCompleted && "bg-blue-50 text-blue-700 border-blue-200",
+                          isActive && "bg-blue-50 text-blue-700 border-blue-200",
                           isForfeited && "bg-rose-50 text-rose-700 border-rose-200",
                           isCancelled && "bg-slate-100 text-slate-600 border-slate-200"
                         )}
                       >
-                        {item.refundPending ? "Chờ hoàn cọc" : isRefunded ? "Đã hoàn cọc" : isCompleted ? "Đã hoàn tất" : isForfeited ? "Mất cọc" : "Đã hủy"}
+                        {item.refundPending ? "Chờ hoàn cọc" : isRefunded ? "Đã hoàn cọc" : isCompleted ? "Đã hoàn tất" : isForfeited ? "Mất cọc" : item.status === "entered" ? "Đang đỗ" : item.status === "paid" ? "Đã trả cọc" : "Đã hủy"}
                       </span>
                       <span className="text-[10px] text-slate-400 font-mono">{item.vehiclePlate}</span>
                     </div>
@@ -508,7 +590,9 @@ function HistoryContent() {
                       isRefunded ? "text-emerald-600" : isForfeited ? "text-rose-600" : isCompleted ? "text-slate-900" : "text-slate-400"
                     )}
                   >
-                    {isRefunded
+                    {item.refundPending
+                      ? `${item.deposit.toLocaleString("vi-VN")}đ`
+                      : isRefunded
                       ? `+${item.deposit.toLocaleString("vi-VN")}đ`
                       : isForfeited
                       ? `-${Math.abs(item.deposit).toLocaleString("vi-VN")}đ`
@@ -517,14 +601,14 @@ function HistoryContent() {
                       : "0đ"}
                   </div>
                   <span className="text-[10px] text-slate-400">
-                    {isRefunded ? "Hoàn vào ví" : isForfeited ? "Quá hạn 20p" : isCompleted ? (item.durationText || "2.5 giờ") : "Chưa cọc"}
+                    {item.refundPending ? "Chưa hoàn tiền" : isRefunded ? "Đã hoàn cọc" : isForfeited ? "Quá hạn đến bãi" : isCompleted ? item.durationText : isActive ? "Đã trả cọc" : item.paymentMethod ? "Đã hủy" : "Chưa trả cọc"}
                   </span>
                 </div>
               </div>
             );
           })}
 
-          {displayHistory.length === 0 && !activeBooking && (
+          {displayHistory.length === 0 && !isLoadingDb && !historyError && !activeBooking && (
             <div className="text-center py-10 px-6 bg-white rounded-2xl border border-slate-200/80 shadow-sm">
               <div className="w-14 h-14 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mx-auto mb-3 border border-blue-100">
                 <History size={26} />
@@ -543,7 +627,7 @@ function HistoryContent() {
             </div>
           )}
 
-          {displayHistory.length === 0 && activeBooking && (
+          {displayHistory.length === 0 && !isLoadingDb && !historyError && activeBooking && (
             <div className="text-center py-6 px-4 bg-white/60 rounded-xl border border-dashed border-slate-200 text-slate-400 text-xs">
               Chưa có lịch sử giao dịch trước đây.
             </div>
@@ -555,7 +639,7 @@ function HistoryContent() {
       {/* ================= BOTTOM SHEET: TICKET DETAIL & BILL BREAKDOWN ================= */}
       <AnimatePresence>
         {selectedItem && (
-          <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex flex-col justify-end">
+          <div className="absolute inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex flex-col justify-end">
             <motion.div
               initial={{ y: "100%" }}
               animate={{ y: 0 }}
@@ -596,6 +680,10 @@ function HistoryContent() {
                         <AlertTriangle size={14} className="text-rose-600" />
                         <span>Mất cọc do quá hạn 20p</span>
                       </>
+                    ) : selectedItem.status === "cancelled" ? (
+                      <><XCircle size={14} /><span>Đã hủy</span></>
+                    ) : selectedItem.status === "entered" ? (
+                      <><Car size={14} /><span>Đang đỗ</span></>
                     ) : (
                       <>
                         <ShieldCheck size={14} className="text-blue-600" />
@@ -628,7 +716,7 @@ function HistoryContent() {
                 </div>
                 <div>
                   <span className="text-[10px] text-slate-400 font-semibold uppercase">Xe đỗ</span>
-                  <div className="font-bold text-slate-800">{selectedItem.vehiclePlate || activeVehicle.plate}</div>
+                  <div className="font-bold text-slate-800">{selectedItem.vehiclePlate || "Chưa rõ biển số"}</div>
                 </div>
                 <div className="text-right">
                   <span className="text-[10px] text-slate-400 font-semibold uppercase">Mã vé</span>
@@ -641,14 +729,14 @@ function HistoryContent() {
                 <h4 className="text-xs font-bold text-slate-800 mb-3 uppercase tracking-wider">Tiến trình đỗ xe</h4>
                 <div className="space-y-3 relative pl-6 before:content-[''] before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
                   <div className="relative flex items-center justify-between text-xs">
-                    <span className="absolute -left-6 top-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white shadow-sm" />
+                    <span className={clsx("absolute -left-6 top-1 w-4 h-4 rounded-full border-2 border-white shadow-sm", selectedItem.depositPaidAt ? "bg-emerald-500" : "bg-slate-300")} />
                     <span className="font-semibold text-slate-800">Đặt cọc giữ chỗ</span>
-                    <span className="text-[11px] text-slate-400 font-mono">14:00</span>
+                    <span className="text-[11px] text-slate-400 font-mono">{selectedItem.depositPaidAt ? formatDate(new Date(selectedItem.depositPaidAt).getTime()) : "Chưa trả cọc"}</span>
                   </div>
                   <div className="relative flex items-center justify-between text-xs">
-                    <span className="absolute -left-6 top-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white shadow-sm" />
+                    <span className={clsx("absolute -left-6 top-1 w-4 h-4 rounded-full border-2 border-white shadow-sm", selectedItem.checkInTime ? "bg-emerald-500" : "bg-slate-300")} />
                     <span className="font-semibold text-slate-800">Quét mã vào bãi (Check-in)</span>
-                    <span className="text-[11px] text-slate-400 font-mono">{selectedItem.checkInTime || "14:15"}</span>
+                    <span className="text-[11px] text-slate-400 font-mono">{selectedItem.checkInTime || "Chưa vào"}</span>
                   </div>
                   <div className="relative flex items-center justify-between text-xs">
                     <span
@@ -658,7 +746,7 @@ function HistoryContent() {
                       )}
                     />
                     <span className="font-semibold text-slate-800">Quét mã ra bãi (Check-out)</span>
-                    <span className="text-[11px] text-slate-400 font-mono">{selectedItem.checkOutTime || "16:45"}</span>
+                    <span className="text-[11px] text-slate-400 font-mono">{selectedItem.checkOutTime || "Chưa ra"}</span>
                   </div>
                 </div>
               </div>
@@ -670,57 +758,51 @@ function HistoryContent() {
                   <span className="text-blue-600 font-mono text-[11px]">{selectedItem.id}</span>
                 </div>
 
-                {selectedItem.isRefunded || selectedItem.status === "refunded" ? (
+                {selectedItem.refundPending ? (
+                  <div className="flex justify-between gap-3 font-semibold text-amber-700">
+                    <span>Cọc đang chờ hoàn</span>
+                    <span>{selectedItem.deposit.toLocaleString("vi-VN")}đ</span>
+                  </div>
+                ) : selectedItem.isRefunded || selectedItem.status === "refunded" ? (
                   <>
                     <div className="flex justify-between text-slate-600">
                       <span>Tiền cọc ban đầu</span>
-                      <span className="font-medium">50.000đ</span>
+                      <span className="font-medium">{selectedItem.deposit.toLocaleString("vi-VN")}đ</span>
                     </div>
                     <div className="flex justify-between text-emerald-600 font-semibold">
-                      <span>Hoàn trả vào Ví EZ-Space</span>
-                      <span>+50.000đ</span>
-                    </div>
-                    <div className="pt-2 border-t border-slate-300 flex justify-between items-center text-sm font-bold text-slate-900">
-                      <span>Biến động số dư:</span>
-                      <span className="text-base text-emerald-600 font-black">+50.000đ</span>
+                      <span>Đã hoàn cọc</span>
+                      <span>+{selectedItem.deposit.toLocaleString("vi-VN")}đ</span>
                     </div>
                   </>
                 ) : selectedItem.status === "forfeited" ? (
                   <>
                     <div className="flex justify-between text-slate-600">
                       <span>Tiền cọc ban đầu</span>
-                      <span className="font-medium">50.000đ</span>
+                      <span className="font-medium">{selectedItem.deposit.toLocaleString("vi-VN")}đ</span>
                     </div>
                     <div className="flex justify-between text-rose-600 font-semibold">
                       <span>Khấu trừ do quá hạn đến bãi</span>
-                      <span>-50.000đ</span>
+                      <span>-{selectedItem.deposit.toLocaleString("vi-VN")}đ</span>
                     </div>
                     <div className="pt-2 border-t border-slate-300 flex justify-between items-center text-sm font-bold text-slate-900">
                       <span>Mất cọc:</span>
-                      <span className="text-base text-rose-600 font-black">-50.000đ</span>
+                      <span className="text-base text-rose-600 font-black">-{selectedItem.deposit.toLocaleString("vi-VN")}đ</span>
                     </div>
                   </>
+                ) : selectedItem.status === "cancelled" ? (
+                  <p className="text-slate-600">{selectedItem.paymentMethod ? "Đơn đã hủy; chưa ghi nhận hoàn cọc." : "Đơn đã hủy trước khi trả cọc."}</p>
+                ) : selectedItem.status === "paid" || selectedItem.status === "entered" ? (
+                  <div className="flex justify-between font-semibold text-blue-700">
+                    <span>Tiền cọc đã trả</span>
+                    <span>{selectedItem.deposit.toLocaleString("vi-VN")}đ</span>
+                  </div>
+                ) : selectedItem.status === "completed" ? (
+                  <div className="flex justify-between font-semibold text-slate-800">
+                    <span>Phí đỗ theo đơn</span>
+                    <span>{Math.abs(selectedItem.amount).toLocaleString("vi-VN")}đ</span>
+                  </div>
                 ) : (
-                  <>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Tiền cọc ban đầu</span>
-                      <span className="font-medium">50.000đ</span>
-                    </div>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Phí đỗ thực tế</span>
-                      <span className="font-medium">{Math.abs(selectedItem.amount || DEPOSIT).toLocaleString("vi-VN")}đ</span>
-                    </div>
-                    <div className="flex justify-between text-emerald-600">
-                      <span>Khấu trừ tiền cọc</span>
-                      <span className="font-medium">-50.000đ</span>
-                    </div>
-                    <div className="pt-2 border-t border-slate-300 flex justify-between items-center text-sm font-bold text-slate-900">
-                      <span>Tổng chi phí:</span>
-                      <span className="text-base text-slate-900 font-black">
-                        -{Math.abs(selectedItem.amount || DEPOSIT).toLocaleString("vi-VN")}đ
-                      </span>
-                    </div>
-                  </>
+                  <p className="text-slate-500">Chưa có giao dịch thanh toán.</p>
                 )}
               </div>
 
@@ -731,21 +813,21 @@ function HistoryContent() {
                   className="w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-700 font-semibold text-xs text-white flex items-center justify-center gap-1.5 active:scale-95 transition shadow-md shadow-blue-500/25"
                 >
                   <Navigation size={15} />
-                  <span>Xem chi tiết vé & Quét QR</span>
+                  <span>Xem chi tiết vé</span>
                 </Link>
 
                 <div className="grid grid-cols-2 gap-2">
                   <button
-                    onClick={() => addToast("Đang tạo và tải hóa đơn điện tử PDF...", "success")}
+                    onClick={() => void downloadTicketQr(selectedItem)}
                     className="h-11 rounded-xl bg-white border border-slate-200 font-semibold text-xs text-slate-700 flex items-center justify-center gap-1.5 hover:bg-slate-50 active:scale-95 transition shadow-sm"
                   >
                     <Download size={15} />
-                    <span>Tải hóa đơn</span>
+                    <span>Tải mã QR</span>
                   </button>
                   <button
                     onClick={() => {
                       setSelectedItem(null);
-                      router.push(`/bai/${selectedItem.lotId || "hai-chau-a"}`);
+                      router.push(`/bai/${encodeURIComponent(selectedItem.lotId || "hai-chau-a")}?spot=${encodeURIComponent(selectedItem.spotId)}`);
                     }}
                     className="h-11 rounded-xl bg-slate-100 hover:bg-slate-200 font-semibold text-xs text-slate-800 flex items-center justify-center gap-1.5 active:scale-95 transition shadow-sm"
                   >
@@ -758,6 +840,8 @@ function HistoryContent() {
           </div>
         )}
       </AnimatePresence>
+
+      {qrToDownload && <span id="history-qr-download" className="sr-only" aria-hidden="true"><QRCodeSVG value={qrToDownload.payload} size={216} marginSize={1} /></span>}
 
       {/* ================= FULLSCREEN QR MODAL ================= */}
       <AnimatePresence>
