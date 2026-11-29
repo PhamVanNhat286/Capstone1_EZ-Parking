@@ -8,9 +8,9 @@ import {
   ChevronLeft, ChevronRight, Clock3, Heart, Map as MapIcon, MapPin,
   RefreshCw, Search, Sparkles, X, Zap,
 } from "lucide-react";
-import { getLotByIdApi, getLotSlotsApi, holdSpotApi } from "@/lib/api";
+import { getLotByIdApi, getLotSlotsApi, getVehiclesApi, holdSpotApi } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
-import { getMockSpots, type SpotView } from "@/lib/mock/spots";
+import { type SpotView } from "@/lib/mock/spots";
 import { clsx } from "clsx";
 import { useStore, type Vehicle } from "@/store";
 import { type Spot, type Kind, type Status } from "@/components/parking/ParkingSpotCard";
@@ -82,6 +82,7 @@ export default function ParkingMapPage() {
   const lotId = String(params?.id || "hai-chau-a");
   const fallbackLot = lots.find((x) => x.id === lotId) || lots[0];
   const vehicles = useStore((s) => s.vehicles);
+  const setVehicles = useStore((s) => s.setVehicles);
   const booking = useStore((s) => s.activeBooking);
   const user = useStore((s) => s.user);
   const holdSpot = useStore((s) => s.holdSpot);
@@ -94,13 +95,13 @@ export default function ParkingMapPage() {
     ((lotId === "1" || lotId === "hai-chau-a") && favoriteLots.some((id) => id === "1" || id === "hai-chau-a")) ||
     ((lotId === "2" || lotId === "cau-rong") && favoriteLots.some((id) => id === "2" || id === "cau-rong"));
   const scrollRef = useRef<HTMLDivElement>(null);
+  const lastSelectedSpotRef = useRef<string | null>(null);
   const justReservedSpotRef = useRef<string | null>(null);
 
   const [lot, setLot] = useState({ name: fallbackLot.name, address: fallbackLot.address, price: fallbackLot.price });
   const [spots, setSpots] = useState<SpotView[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [usingMock, setUsingMock] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("empty");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(null);
   const [search, setSearch] = useState<SpotSearch | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const [showMap, setShowMap] = useState(false);
@@ -109,6 +110,9 @@ export default function ParkingMapPage() {
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"choose" | "charge" | null>(null);
   const [vehicleInitialized, setVehicleInitialized] = useState(false);
+  const [vehiclesReady, setVehiclesReady] = useState(false);
+  const [vehicleSyncError, setVehicleSyncError] = useState<string | null>(null);
+  const [vehicleReloadKey, setVehicleReloadKey] = useState(0);
   const [needsCharging, setNeedsCharging] = useState<boolean | null>(null);
   const [spotId, setSpotId] = useState<string | null>(null);
   const [startTime, setStartTime] = useState<string>(getInitialStartTime);
@@ -117,6 +121,11 @@ export default function ParkingMapPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showLotSchedule, setShowLotSchedule] = useState(false);
   const [scheduleSpotId, setScheduleSpotId] = useState<string | null>(null);
+  const [rebookSpotId, setRebookSpotId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRebookSpotId(new URLSearchParams(window.location.search).get("spot"));
+  }, []);
 
   const durationInfo = useMemo(() => {
     return bookingDuration(startTime, endTime);
@@ -130,7 +139,8 @@ export default function ParkingMapPage() {
 
   const feeDetails = useMemo(() => {
     const start = new Date(startTime);
-    return calculateDetailedFee(lotId, formatHHmm(start), durationInfo?.hours || 1, lot.price, start);
+    const at = Number.isFinite(start.getTime()) ? start : new Date();
+    return calculateDetailedFee(lotId, formatHHmm(at), durationInfo?.hours || 1, lot.price, at);
   }, [lotId, startTime, durationInfo?.hours, lot.price]);
 
   const [showFeeBreakdown, setShowFeeBreakdown] = useState(false);
@@ -142,10 +152,43 @@ export default function ParkingMapPage() {
     setEndTime(new Date(start.getTime() + addHours * 3600_000).toISOString());
   }
 
-  const car = vehicles.find((v) => v.id === vehicleId) || null;
+  const car = vehiclesReady ? vehicles.find((v) => v.id === vehicleId) || null : null;
 
   useEffect(() => {
-    if (vehicleInitialized) return;
+    let cancelled = false;
+    setVehiclesReady(false);
+    setVehicleSyncError(null);
+    setVehicleId(null);
+    setVehicleInitialized(false);
+    if (!user?.token) {
+      setVehicleSyncError("Vui lòng đăng nhập lại để chọn xe và đặt chỗ.");
+      return;
+    }
+    getVehiclesApi(user.token).then((result) => {
+      if (cancelled) return;
+      if (!result?.success || !Array.isArray(result.data)) {
+        setVehicleSyncError(result?.status === 401 || result?.status === 403
+          ? "Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục."
+          : result?.message || "Không tải được danh sách xe. Vui lòng thử lại.");
+        return;
+      }
+      const serverVehicles: Vehicle[] = result.data.map((v: any) => ({
+        id: String(v.id),
+        name: v.vehicle_name || v.license_plate,
+        plate: v.license_plate,
+        type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
+        isPrimary: !!v.is_default,
+      }));
+      setVehicles(serverVehicles);
+      setVehiclesReady(true);
+    }).catch(() => {
+      if (!cancelled) setVehicleSyncError("Không tải được danh sách xe. Kiểm tra kết nối rồi thử lại.");
+    });
+    return () => { cancelled = true; };
+  }, [user?.token, setVehicles, vehicleReloadKey]);
+
+  useEffect(() => {
+    if (!vehiclesReady || vehicleInitialized) return;
     if (vehicles.length > 1) {
       setVehicleId(null);
       setDialog("choose");
@@ -157,7 +200,7 @@ export default function ParkingMapPage() {
       setDialog("choose");
     }
     setVehicleInitialized(true);
-  }, [vehicles, vehicleInitialized]);
+  }, [vehicles, vehiclesReady, vehicleInitialized]);
 
   const refresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -165,13 +208,10 @@ export default function ParkingMapPage() {
       const [apiSpots, apiLot] = await Promise.all([getLotSlotsApi(lotId, user?.token), getLotByIdApi(lotId)]);
       if (apiSpots !== null && apiSpots.length > 0) {
         setSpots(apiSpots.map(normalizeSlot));
-        setUsingMock(false);
         setLoadError(null);
       } else {
-        // Backend chưa có dữ liệu / không phản hồi → dùng dữ liệu mẫu
-        setSpots((prev) => (prev.length && !prev[0].dbId ? prev : getMockSpots(lotId)));
-        setUsingMock(true);
-        setLoadError(null);
+        setSpots([]);
+        setLoadError("Bãi này chưa có ô đỗ để hiển thị.");
       }
       if (apiLot) {
         const rate = Number(Array.isArray(apiLot.pricing_rules) ? apiLot.pricing_rules[0]?.hourly_rate : 0);
@@ -182,9 +222,8 @@ export default function ParkingMapPage() {
       }
     } catch (e) {
       console.warn("Auto refresh error:", e);
-      setSpots((prev) => (prev.length && !prev[0].dbId ? prev : getMockSpots(lotId)));
-      setUsingMock(true);
-      setLoadError(null);
+      setSpots([]);
+      setLoadError("Không tải được ô đỗ từ máy chủ. Kiểm tra backend rồi thử lại.");
     } finally {
       setIsRefreshing(false);
       setLoaded(true);
@@ -193,6 +232,7 @@ export default function ParkingMapPage() {
 
   useEffect(() => {
     setSpotId(null);
+    lastSelectedSpotRef.current = null;
     setLot({ name: fallbackLot.name, address: fallbackLot.address, price: fallbackLot.price });
     setSpots([]);
     setLoaded(false);
@@ -241,22 +281,26 @@ export default function ParkingMapPage() {
       .filter((s) => !search || kindFits(s.type, search.kind))
       .filter((s) => !statusFilter || s.status === statusFilter)
       .map((s) => {
-        const conflict = conflictsWith(s, search).length > 0;
+        // Danh sách chỉ dùng khung giờ khi khách đã chủ động áp dụng bộ lọc.
+        const activeRange = search;
+        const overlappingBookings = conflictsWith(s, activeRange);
+        const conflict = overlappingBookings.length > 0;
         const suitable = isSuitable(s, car, needsCharging);
         // Khi lọc theo giờ tương lai, ô đang có xe lúc này vẫn có thể trống trong khung đã chọn
-        const freeInWindow = search ? s.status !== "disabled" && !conflict && (s.status === "empty" || new Date(search.start).getTime() > Date.now() + 3600_000) : s.status === "empty";
-        const bookable = freeInWindow && suitable && !!car;
+        const freeInWindow = search
+          ? s.status !== "disabled" && !conflict && (s.status === "empty" || ((s.bookedIntervals?.length || 0) > 0 && new Date(search.start).getTime() > Date.now()))
+          : s.status === "empty" && !conflict;
+        const bookable = freeInWindow && suitable && !!car && (!activeRange || !!bookingDuration(activeRange.start, activeRange.end));
+        const selectable = s.status !== "disabled" && suitable && !!car;
         const reason = bookable ? undefined
           : s.status === "disabled" ? "Ô đang bảo trì"
             : !car ? "Chọn xe để đặt ô"
+              : conflict ? undefined
+              : selectable ? "Xem lịch để chọn giờ trống"
               : undefined;
-        return { spot: s, conflict, bookable, reason };
+        return { spot: s, bookable, selectable, reason };
       });
-    return items.sort((a, b) =>
-      Number(b.bookable) - Number(a.bookable) ||
-      Number(a.conflict) - Number(b.conflict) ||
-      (a.spot.rowIndex ?? 0) - (b.spot.rowIndex ?? 0) || (a.spot.colIndex ?? 0) - (b.spot.colIndex ?? 0) ||
-      a.spot.id.localeCompare(b.spot.id));
+    return items.sort((a, b) => a.spot.id.localeCompare(b.spot.id, "vi", { numeric: true }));
   }, [displayed, search, statusFilter, car, needsCharging]);
 
   const scrollToSpot = useCallback((id: string) => {
@@ -266,13 +310,6 @@ export default function ParkingMapPage() {
     }, 80);
     window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 2200);
   }, []);
-
-  function handleConflictTap(id: string) {
-    toast("Ô này đã có người đặt, vui lòng chọn ô khác", "error");
-    const idx = listItems.findIndex((x) => x.spot.id === id);
-    const next = listItems.slice(idx + 1).find((x) => x.bookable) || listItems.find((x) => x.bookable);
-    if (next) scrollToSpot(next.spot.id);
-  }
 
   function handleMapPick(id: string) {
     setShowMap(false);
@@ -285,6 +322,7 @@ export default function ParkingMapPage() {
   }
 
   function applySearch(next: SpotSearch) {
+    lastSelectedSpotRef.current = null;
     setSearch(next);
     setStatusFilter(null);
     setStartTime(next.start);
@@ -296,14 +334,19 @@ export default function ParkingMapPage() {
 
   function bookSpot(s: Spot) {
     if (search && new Date(search.start).getTime() >= Date.now()) {
+      // Giữ khung giờ mà khách vừa chọn rõ ràng trong bộ lọc tìm ô.
       setStartTime(search.start);
       setEndTime(search.end);
+    } else if (lastSelectedSpotRef.current !== s.id) {
+      // Kể cả ô đầu tiên: không mang giờ mặc định hoặc giờ của ô trước sang ô này.
+      setStartTime("");
+      setEndTime("");
+      setSearch(null);
     } else if (new Date(startTime).getTime() < Date.now()) {
-      const next = getInitialStartTime();
-      const prevDur = Math.max(3600_000, new Date(endTime).getTime() - new Date(startTime).getTime());
-      setStartTime(next);
-      setEndTime(new Date(new Date(next).getTime() + prevDur).toISOString());
+      setStartTime("");
+      setEndTime("");
     }
+    lastSelectedSpotRef.current = s.id;
     pickSpot(s);
   }
 
@@ -327,6 +370,9 @@ export default function ParkingMapPage() {
 
   function pickVehicle(v: Vehicle) {
     setVehicleId(v.id); setSpotId(null);
+    lastSelectedSpotRef.current = null;
+    setStartTime(""); setEndTime("");
+    setSearch(null);
     setNeedsCharging(null);
     setDialog(v.type === "EV" ? "charge" : null);
   }
@@ -337,6 +383,15 @@ export default function ParkingMapPage() {
     if (!isSuitable(s, car, needsCharging)) { toast("Ô này không phù hợp với xe của bạn", "error"); return; }
     setSpotId(s.id);
   }
+  useEffect(() => {
+    if (!rebookSpotId || !loaded || !vehicleInitialized || !car || (car.type === "EV" && needsCharging === null)) return;
+    const target = displayed.find((spot) => spot.id === rebookSpotId);
+    setRebookSpotId(null);
+    if (!target) { toast("Ô đỗ này không còn trong bãi. Vui lòng chọn ô khác.", "info"); return; }
+    if (statusFilter && target.status !== statusFilter) setStatusFilter(null);
+    if (search && !kindFits(target.type, search.kind)) setSearch(null);
+    bookSpot(target);
+  }, [rebookSpotId, loaded, vehicleInitialized, car, needsCharging, displayed, statusFilter, search]);
   function chooseBest() {
     if (!best) { toast("Không còn ô trống phù hợp", "error"); return; }
     if (statusFilter && best.status !== statusFilter) setStatusFilter("empty");
@@ -347,19 +402,19 @@ export default function ParkingMapPage() {
     }, 80);
   }
   async function reserve() {
-    if (usingMock && selected && !selected.dbId) {
-      toast("Đang dùng dữ liệu mẫu — kết nối backend để đặt ô thật.", "info"); return;
-    }
     if (!selected || !car || submitting || loadError || !selected.dbId) return;
+    if (!vehiclesReady || !user?.token) {
+      toast("Vui lòng đăng nhập lại và chọn xe thuộc tài khoản của bạn.", "error"); return;
+    }
     if (selected.status === "disabled" || conflictingBookings.length ||
       (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now())) {
       toast("Ô đã có người đặt trong khoảng giờ này. Hãy chọn giờ khác hoặc ô khác.", "error"); return;
     }
-    if (!durationInfo || !startTime || new Date(startTime).getTime() < Date.now() - 60_000) {
+    if (!durationInfo || !startTime || new Date(startTime).getTime() < Date.now()) {
       toast(!durationInfo && startTime && endTime ? "Thời gian đặt tối thiểu 1 giờ." : "Hãy chọn giờ vào trong tương lai.", "error"); return;
     }
-    if (booking && ["holding", "paid", "entered"].includes(booking.status)) {
-      toast("Bạn đã có một lượt đặt chỗ đang hoạt động", "error"); return;
+    if (booking?.status === "holding" && booking.holdExpiresAt > Date.now()) {
+      toast("Bạn đang có một đơn chờ thanh toán cọc. Hoàn tất đơn đó trước khi đặt xe tiếp theo.", "error"); return;
     }
     setSubmitting(true);
     try {
@@ -379,6 +434,12 @@ export default function ParkingMapPage() {
 
       // Nếu ô bị tranh chấp (HTTP 409) hoặc thất bại
       if (holdRes.status === 409 || !holdRes.success) {
+        if (holdRes.status === 400 && String(holdRes.message || "").includes("xe thuộc tài khoản")) {
+          setVehicleReloadKey((key) => key + 1);
+          setSpotId(null);
+          toast("Danh sách xe đã thay đổi. Hãy chọn lại xe sau khi tải xong.", "error");
+          return;
+        }
         toast(holdRes.message || `Ô ${selected.id} vừa có người khác giữ chỗ. Vui lòng chọn ô khác!`, "error");
         setSpotId(null);
         await refresh();
@@ -450,6 +511,12 @@ export default function ParkingMapPage() {
             <p className="text-[10px] text-blue-700 truncate">{car ? (car.type === "EV" ? (needsCharging === null ? "Chưa chọn nhu cầu sạc" : needsCharging ? "Xe điện · cần sạc" : "Xe điện · không sạc") : car.type) : "Chưa chọn xe"} · {car ? `${matching} ô phù hợp` : "Vui lòng chọn xe"}</p></div></div>
         <span className="shrink-0 bg-white text-blue-700 border border-blue-200 rounded-lg px-2 py-1 text-[10px] font-bold">{car ? "Đổi xe" : "Chọn xe"}</span>
       </button>
+      {vehicleSyncError && <div role="alert" className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 flex items-center justify-between gap-2">
+        <span>{vehicleSyncError}</span>
+        {/đăng nhập|token|phiên|xác thực/i.test(vehicleSyncError)
+          ? <Link href={`/dang-nhap?from=${encodeURIComponent(`/bai/${lotId}`)}`} className="shrink-0 font-bold underline">Đăng nhập</Link>
+          : <button type="button" onClick={() => setVehicleReloadKey((key) => key + 1)} className="shrink-0 font-bold underline">Thử lại</button>}
+      </div>}
     </header>
 
     {/* ================= THANH CÔNG CỤ ================= */}
@@ -520,18 +587,18 @@ export default function ParkingMapPage() {
           </button>
         </div>
       ) : (
-        listItems.map(({ spot, conflict, bookable, reason }) => (
+        listItems.map(({ spot, bookable, selectable, reason }) => (
           <SpotListCard
             key={spot.id}
             spot={spot}
             pricePerHour={selectedRateInfo.rate}
             bookable={bookable}
+            selectable={selectable}
             reason={reason}
-            conflict={conflict}
             highlighted={highlightId === spot.id}
             selected={selected?.id === spot.id}
             onBook={() => bookSpot(spot)}
-            onConflictTap={() => handleConflictTap(spot.id)}
+            onViewSchedule={() => { setScheduleSpotId(spot.id); setShowLotSchedule(true); }}
           />
         ))
       )}
@@ -594,11 +661,17 @@ export default function ParkingMapPage() {
               </span>
             </div>
 
-            <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="vi">
+            <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="vi" localeText={{
+              fieldDayPlaceholder: () => "--",
+              fieldMonthPlaceholder: () => "--",
+              fieldYearPlaceholder: () => "----",
+              fieldHoursPlaceholder: () => "--",
+              fieldMinutesPlaceholder: () => "--",
+            }}>
               <div className="grid grid-cols-1 gap-2">
                 <DateTimePicker label="Giờ vào" value={startTime ? dayjs(startTime) : null}
                   onChange={(value) => setStartTime(value?.isValid() ? value.toDate().toISOString() : "")}
-                  format="DD/MM/YYYY HH:mm" ampm={false} minutesStep={5} minDateTime={dayjs().startOf("day")} maxDateTime={dayjs().add(30, "day")}
+                  format="DD/MM/YYYY HH:mm" ampm={false} minutesStep={5} disablePast minDateTime={dayjs()} maxDateTime={dayjs().add(30, "day")}
                   slotProps={{ popper: { sx: { zIndex: 200 } }, dialog: { sx: { zIndex: 200 } }, textField: { size: "small", fullWidth: true, error: false, sx: { "& .MuiOutlinedInput-root": { backgroundColor: "#ffffff", borderRadius: "10px", "& fieldset": { borderColor: "#cbd5e1 !important" }, "&:hover fieldset": { borderColor: "#94a3b8 !important" }, "&.Mui-focused fieldset": { borderColor: "#2563eb !important" } }, "& .MuiInputLabel-root": { color: "#64748b !important" }, "& .MuiInputLabel-root.Mui-focused": { color: "#2563eb !important" } } } }} />
                 <DateTimePicker label="Giờ ra" value={endTime ? dayjs(endTime) : null}
                   onChange={(value) => setEndTime(value?.isValid() ? value.toDate().toISOString() : "")}
@@ -607,7 +680,11 @@ export default function ParkingMapPage() {
                   slotProps={{ popper: { sx: { zIndex: 200 } }, dialog: { sx: { zIndex: 200 } }, textField: { size: "small", fullWidth: true, error: false, sx: { "& .MuiOutlinedInput-root": { backgroundColor: "#ffffff", borderRadius: "10px", "& fieldset": { borderColor: "#cbd5e1 !important" }, "&:hover fieldset": { borderColor: "#94a3b8 !important" }, "&.Mui-focused fieldset": { borderColor: "#2563eb !important" } }, "& .MuiInputLabel-root": { color: "#64748b !important" }, "& .MuiInputLabel-root.Mui-focused": { color: "#2563eb !important" } } } }} />
               </div>
             </LocalizationProvider>
-            {!durationInfo && startTime && endTime && <p role="alert" className="text-xs font-semibold text-rose-600">Thời gian đặt tối thiểu 1 giờ.</p>}
+            {startTime && new Date(startTime).getTime() < Date.now() ? (
+              <p role="alert" className="text-xs font-semibold text-rose-600">Giờ vào phải sau thời điểm hiện tại.</p>
+            ) : !durationInfo && startTime && endTime ? (
+              <p role="alert" className="text-xs font-semibold text-rose-600">Thời gian đặt tối thiểu 1 giờ.</p>
+            ) : null}
             <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-700">
               <div className="flex items-center justify-between gap-2">
                 <p className="font-bold">Lịch đặt ô {selected.id}</p>
@@ -618,7 +695,7 @@ export default function ParkingMapPage() {
                 {ownBookings.map((item, index) => <p key={`mine-${item.startTime}-${index}`} className="mt-1 leading-5 text-blue-700"><b>Bạn đã đặt:</b> {formatBookingTime(item.startTime)} → {formatBookingTime(item.endTime)}</p>)}
               </>}
             </div>
-            {conflictingBookings.length > 0 && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 p-2.5 text-xs font-bold text-rose-700">Ô này đã có người đặt trùng khoảng giờ bạn chọn ({formatBookingTime(conflictingBookings[0].startTime)} → {formatBookingTime(conflictingBookings[0].endTime)}). Vui lòng đổi giờ hoặc chọn ô khác.</p>}
+            {startTime && endTime && conflictingBookings.length > 0 && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 p-2.5 text-xs font-bold text-rose-700">Ô {selected.id} đã có lịch đặt từ {formatBookingTime(conflictingBookings[0].startTime)} đến {formatBookingTime(conflictingBookings[0].endTime)}. Vui lòng chọn giờ khác hoặc chọn ô khác.</p>}
 
             {/* Nút chọn nhanh */}
             <div className="flex items-center gap-1.5">
@@ -655,19 +732,19 @@ export default function ParkingMapPage() {
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {feeDetails.isCrossTier
+                    {durationInfo && (feeDetails.isCrossTier
                       ? `Bình quân: ${money(feeDetails.averageRate)}/giờ`
-                      : `Đơn giá: ${money(feeDetails.averageRate)}/giờ`}
+                      : `Đơn giá: ${money(feeDetails.averageRate)}/giờ`)}
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-xl text-blue-600 font-black">{money(feeDetails.totalFee)}</p>
+                  <p className="text-xl text-blue-600 font-black">{durationInfo ? money(feeDetails.totalFee) : "—"}</p>
                   <p className="text-[10px] text-slate-500">Cọc: <b className="text-slate-800">{money(DEPOSIT)}</b></p>
                 </div>
               </div>
 
               {/* Bảng chi tiết từng giờ */}
-              {showFeeBreakdown && (
+              {showFeeBreakdown && durationInfo && (
                 <div className="mt-2.5 p-2 bg-white rounded-xl border border-slate-200 text-xs space-y-1">
                   <div className="text-[10px] font-bold text-slate-400 uppercase border-b pb-1 mb-1">
                     Chi tiết cước từng giờ:
@@ -688,7 +765,7 @@ export default function ParkingMapPage() {
               )}
             </div>
           </div>
-          <button onClick={() => void reserve()} disabled={submitting || !!loadError || !selected.dbId || !durationInfo || !startTime || selected.status === "disabled" || (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now()) || conflictingBookings.length > 0 || new Date(startTime).getTime() < Date.now() - 60_000} className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold rounded-xl flex justify-center items-center gap-2 shadow-md shadow-blue-500/25 transition active:scale-95 disabled:opacity-50">
+          <button onClick={() => void reserve()} disabled={submitting || !!loadError || !selected.dbId || !durationInfo || !startTime || selected.status === "disabled" || (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now()) || conflictingBookings.length > 0 || new Date(startTime).getTime() < Date.now()} className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold rounded-xl flex justify-center items-center gap-2 shadow-md shadow-blue-500/25 transition active:scale-95 disabled:opacity-50">
             <Clock3 size={16} /> {submitting ? "Đang kiểm tra ô..." : "Tiếp tục đặt chỗ & thanh toán cọc"}</button>
         </div>
       )}
@@ -718,7 +795,7 @@ export default function ParkingMapPage() {
           <div className="flex items-start justify-between mb-4"><div><h2 className="text-lg font-black">Bạn đang đi xe nào?</h2>
             <p className="text-xs text-slate-500">Chọn xe trước để xem ô đỗ phù hợp.</p></div>
             <button onClick={() => setDialog(null)}><X size={19} /></button></div>
-          {vehicles.length ? <div className="space-y-2">
+          {!vehiclesReady ? <p className="bg-slate-50 rounded-xl p-4 text-sm">{vehicleSyncError || "Đang tải danh sách xe..."}</p> : vehicles.length ? <div className="space-y-2">
             {vehicles.map(v => <button key={v.id} onClick={() => pickVehicle(v)} className="w-full text-left border border-slate-200 rounded-2xl p-3 flex gap-3 items-center bg-slate-50 hover:bg-blue-50/60 hover:border-blue-300 active:scale-[0.99] transition-all">
               {v.type === "EV" ? <BatteryCharging size={23} className="text-blue-600" /> : <CarFront size={23} className="text-blue-600" />}
               <span className="flex-1 min-w-0"><b className="text-sm block truncate">{v.name}</b><small className="text-slate-500">{v.plate} · {v.type === "EV" ? `EV ${v.evBodyType || "SUV"}` : v.type}</small></span>
