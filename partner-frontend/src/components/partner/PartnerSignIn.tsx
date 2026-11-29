@@ -17,7 +17,15 @@ export default function PartnerSignIn({ onLogin, message }: { onLogin: (token: s
       const form = new FormData(event.currentTarget);
       try {
         const data = await partnerRequest<{ token: string; user: { role: string } }>('/auth/login', null, 'POST', { email: String(form.get('account') ?? '').trim(), password: String(form.get('password') ?? '') });
-        if (data.user.role !== 'manager') throw new Error('Vui lòng sử dụng tài khoản quản lý bãi (manager).');
+        if (data.user.role === 'admin') {
+          const adminUrl = new URL(process.env.NEXT_PUBLIC_ADMIN_ORIGIN || 'http://localhost:3002');
+          adminUrl.searchParams.set('token', data.token);
+          window.location.href = adminUrl.href;
+          return;
+        }
+        if (data.user.role !== 'manager') {
+          throw new Error('Tài khoản khách hàng không có quyền truy cập trang quản lý.');
+        }
         onLogin(data.token);
       } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không thể đăng nhập.'); }
       finally { setBusy(false); }
