@@ -54,6 +54,25 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       }
     }
 
+    const vehiclesToInsert: Array<{ license_plate: string; vehicle_name?: string; vehicle_type?: string }> =
+      Array.isArray(vehicles) && vehicles.length > 0
+        ? vehicles
+        : (license_plate && String(license_plate).trim() ? [{ license_plate, vehicle_name, vehicle_type }] : []);
+    const plates = vehiclesToInsert
+      .filter((v) => v?.license_plate && String(v.license_plate).trim())
+      .map((v) => String(v.license_plate).trim().toUpperCase());
+    if (new Set(plates).size !== plates.length) {
+      res.status(400).json({ success: false, message: "Có biển số xe bị nhập trùng." });
+      return;
+    }
+    if (plates.length) {
+      const linkedVehicle = await query("SELECT license_plate FROM vehicles WHERE license_plate = ANY($1::text[]) LIMIT 1", [plates]);
+      if (linkedVehicle.rows.length) {
+        res.status(409).json({ success: false, message: `Biển số ${linkedVehicle.rows[0].license_plate} đã thuộc tài khoản khác.` });
+        return;
+      }
+    }
+
     // Băm mật khẩu bằng bcrypt
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
@@ -76,11 +95,6 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
     // Nếu người dùng cung cấp thông tin xe khi đăng ký, lưu trực tiếp vào bảng vehicles (hỗ trợ nhiều xe)
     let initialVehicles: any[] = [];
-    const vehiclesToInsert: Array<{ license_plate: string; vehicle_name?: string; vehicle_type?: string }> =
-      Array.isArray(vehicles) && vehicles.length > 0
-        ? vehicles
-        : (license_plate && String(license_plate).trim() ? [{ license_plate, vehicle_name, vehicle_type }] : []);
-
     for (let i = 0; i < vehiclesToInsert.length; i++) {
       const v = vehiclesToInsert[i];
       if (!v || !v.license_plate || !String(v.license_plate).trim()) continue;
@@ -95,7 +109,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
         const vRes = await query(
           `INSERT INTO vehicles (user_id, license_plate, vehicle_name, vehicle_type, is_default)
            VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (license_plate) DO UPDATE SET user_id = $1, vehicle_name = $3, vehicle_type = $4, is_default = $5
+           ON CONFLICT (license_plate) DO NOTHING
            RETURNING id, license_plate, vehicle_name, vehicle_type, is_default, created_at;`,
           [newUser.id, vPlate, vName, vType, isDefault]
         );

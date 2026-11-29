@@ -23,7 +23,7 @@ router.get("/active", optionalAuthenticateToken, getActiveReservation);
 router.get("/:id", optionalAuthenticateToken, getReservationById);
 
 // Giữ chỗ (Atomic Update chống trùng)
-router.post("/hold", optionalAuthenticateToken, holdSpot);
+router.post("/hold", authenticateToken, holdSpot);
 
 // Hủy giữ chỗ / giải phóng ô
 router.post("/:id/release", optionalAuthenticateToken, releaseSpot);

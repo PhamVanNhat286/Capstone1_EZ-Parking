@@ -480,12 +480,7 @@ export default function AuthPage() {
           plate: v.license_plate,
           type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
         }))
-        : formattedVehicles.map((v, i) => ({
-          id: `veh-${Date.now()}-${i}`,
-          name: v.vehicle_name || v.license_plate,
-          plate: v.license_plate,
-          type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
-        }));
+        : [];
 
       if (res.data?.user && res.data?.token) {
         login({

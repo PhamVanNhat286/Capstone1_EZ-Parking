@@ -8,7 +8,7 @@ import {
   ChevronLeft, ChevronRight, Clock3, Heart, Map as MapIcon, MapPin,
   RefreshCw, Search, Sparkles, X, Zap,
 } from "lucide-react";
-import { getLotByIdApi, getLotSlotsApi, holdSpotApi } from "@/lib/api";
+import { getLotByIdApi, getLotSlotsApi, getVehiclesApi, holdSpotApi } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
 import { type SpotView } from "@/lib/mock/spots";
 import { clsx } from "clsx";
@@ -82,6 +82,7 @@ export default function ParkingMapPage() {
   const lotId = String(params?.id || "hai-chau-a");
   const fallbackLot = lots.find((x) => x.id === lotId) || lots[0];
   const vehicles = useStore((s) => s.vehicles);
+  const setVehicles = useStore((s) => s.setVehicles);
   const booking = useStore((s) => s.activeBooking);
   const user = useStore((s) => s.user);
   const holdSpot = useStore((s) => s.holdSpot);
@@ -109,6 +110,9 @@ export default function ParkingMapPage() {
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"choose" | "charge" | null>(null);
   const [vehicleInitialized, setVehicleInitialized] = useState(false);
+  const [vehiclesReady, setVehiclesReady] = useState(false);
+  const [vehicleSyncError, setVehicleSyncError] = useState<string | null>(null);
+  const [vehicleReloadKey, setVehicleReloadKey] = useState(0);
   const [needsCharging, setNeedsCharging] = useState<boolean | null>(null);
   const [spotId, setSpotId] = useState<string | null>(null);
   const [startTime, setStartTime] = useState<string>(getInitialStartTime);
@@ -143,10 +147,41 @@ export default function ParkingMapPage() {
     setEndTime(new Date(start.getTime() + addHours * 3600_000).toISOString());
   }
 
-  const car = vehicles.find((v) => v.id === vehicleId) || null;
+  const car = vehiclesReady ? vehicles.find((v) => v.id === vehicleId) || null : null;
 
   useEffect(() => {
-    if (vehicleInitialized) return;
+    let cancelled = false;
+    setVehiclesReady(false);
+    setVehicleSyncError(null);
+    setVehicleId(null);
+    setVehicleInitialized(false);
+    if (!user?.token) {
+      setVehicleSyncError("Vui lòng đăng nhập lại để chọn xe và đặt chỗ.");
+      return;
+    }
+    getVehiclesApi(user.token).then((result) => {
+      if (cancelled) return;
+      if (!result?.success || !Array.isArray(result.data)) {
+        setVehicleSyncError(result?.message || "Không tải được danh sách xe. Vui lòng thử lại.");
+        return;
+      }
+      const serverVehicles: Vehicle[] = result.data.map((v: any) => ({
+        id: String(v.id),
+        name: v.vehicle_name || v.license_plate,
+        plate: v.license_plate,
+        type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
+        isPrimary: !!v.is_default,
+      }));
+      setVehicles(serverVehicles);
+      setVehiclesReady(true);
+    }).catch(() => {
+      if (!cancelled) setVehicleSyncError("Không tải được danh sách xe. Kiểm tra kết nối rồi thử lại.");
+    });
+    return () => { cancelled = true; };
+  }, [user?.token, setVehicles, vehicleReloadKey]);
+
+  useEffect(() => {
+    if (!vehiclesReady || vehicleInitialized) return;
     if (vehicles.length > 1) {
       setVehicleId(null);
       setDialog("choose");
@@ -158,7 +193,7 @@ export default function ParkingMapPage() {
       setDialog("choose");
     }
     setVehicleInitialized(true);
-  }, [vehicles, vehicleInitialized]);
+  }, [vehicles, vehiclesReady, vehicleInitialized]);
 
   const refresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -358,6 +393,9 @@ export default function ParkingMapPage() {
   }
   async function reserve() {
     if (!selected || !car || submitting || loadError || !selected.dbId) return;
+    if (!vehiclesReady || !user?.token) {
+      toast("Vui lòng đăng nhập lại và chọn xe thuộc tài khoản của bạn.", "error"); return;
+    }
     if (selected.status === "disabled" || conflictingBookings.length ||
       (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now())) {
       toast("Ô đã có người đặt trong khoảng giờ này. Hãy chọn giờ khác hoặc ô khác.", "error"); return;
@@ -386,6 +424,12 @@ export default function ParkingMapPage() {
 
       // Nếu ô bị tranh chấp (HTTP 409) hoặc thất bại
       if (holdRes.status === 409 || !holdRes.success) {
+        if (holdRes.status === 400 && String(holdRes.message || "").includes("xe thuộc tài khoản")) {
+          setVehicleReloadKey((key) => key + 1);
+          setSpotId(null);
+          toast("Danh sách xe đã thay đổi. Hãy chọn lại xe sau khi tải xong.", "error");
+          return;
+        }
         toast(holdRes.message || `Ô ${selected.id} vừa có người khác giữ chỗ. Vui lòng chọn ô khác!`, "error");
         setSpotId(null);
         await refresh();
@@ -457,6 +501,12 @@ export default function ParkingMapPage() {
             <p className="text-[10px] text-blue-700 truncate">{car ? (car.type === "EV" ? (needsCharging === null ? "Chưa chọn nhu cầu sạc" : needsCharging ? "Xe điện · cần sạc" : "Xe điện · không sạc") : car.type) : "Chưa chọn xe"} · {car ? `${matching} ô phù hợp` : "Vui lòng chọn xe"}</p></div></div>
         <span className="shrink-0 bg-white text-blue-700 border border-blue-200 rounded-lg px-2 py-1 text-[10px] font-bold">{car ? "Đổi xe" : "Chọn xe"}</span>
       </button>
+      {vehicleSyncError && <div role="alert" className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 flex items-center justify-between gap-2">
+        <span>{vehicleSyncError}</span>
+        {/đăng nhập|token|phiên|xác thực/i.test(vehicleSyncError)
+          ? <Link href="/dang-nhap" className="shrink-0 font-bold underline">Đăng nhập</Link>
+          : <button type="button" onClick={() => setVehicleReloadKey((key) => key + 1)} className="shrink-0 font-bold underline">Thử lại</button>}
+      </div>}
     </header>
 
     {/* ================= THANH CÔNG CỤ ================= */}
@@ -726,7 +776,7 @@ export default function ParkingMapPage() {
           <div className="flex items-start justify-between mb-4"><div><h2 className="text-lg font-black">Bạn đang đi xe nào?</h2>
             <p className="text-xs text-slate-500">Chọn xe trước để xem ô đỗ phù hợp.</p></div>
             <button onClick={() => setDialog(null)}><X size={19} /></button></div>
-          {vehicles.length ? <div className="space-y-2">
+          {!vehiclesReady ? <p className="bg-slate-50 rounded-xl p-4 text-sm">{vehicleSyncError || "Đang tải danh sách xe..."}</p> : vehicles.length ? <div className="space-y-2">
             {vehicles.map(v => <button key={v.id} onClick={() => pickVehicle(v)} className="w-full text-left border border-slate-200 rounded-2xl p-3 flex gap-3 items-center bg-slate-50 hover:bg-blue-50/60 hover:border-blue-300 active:scale-[0.99] transition-all">
               {v.type === "EV" ? <BatteryCharging size={23} className="text-blue-600" /> : <CarFront size={23} className="text-blue-600" />}
               <span className="flex-1 min-w-0"><b className="text-sm block truncate">{v.name}</b><small className="text-slate-500">{v.plate} · {v.type === "EV" ? `EV ${v.evBodyType || "SUV"}` : v.type}</small></span>

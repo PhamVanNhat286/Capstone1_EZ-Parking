@@ -32,7 +32,7 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
     } = req.body;
 
     const lotId = resolveLotId(parking_lot_id);
-    const userId = req.user?.id || req.body.user_id || 3; // Fallback user 3 (Nguyen Van A)
+    const userId = req.user!.id;
     const sTime = start_time ? new Date(start_time) : new Date();
     const eTime = expected_end_time
       ? new Date(expected_end_time)
