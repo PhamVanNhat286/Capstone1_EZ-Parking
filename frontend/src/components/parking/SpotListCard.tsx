@@ -1,8 +1,8 @@
 "use client";
 
-import { forwardRef, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { CalendarClock, CarFront, ChevronDown, ChevronUp, Truck, Zap, AlertTriangle } from "lucide-react";
+import { forwardRef } from "react";
+import { motion } from "framer-motion";
+import { CalendarClock, CarFront, Truck, Zap, AlertTriangle } from "lucide-react";
 import { clsx } from "clsx";
 import type { SpotView } from "@/lib/mock/spots";
 import { KIND_LABEL, STATUS_META, fmtRange, maskPlate, zoneOf } from "@/lib/spot-utils";
@@ -19,25 +19,23 @@ type Props = {
   highlighted: boolean;
   selected: boolean;
   onBook: () => void;
+  onViewSchedule: () => void;
   onConflictTap: () => void;
 };
 
 const money = (n: number) => Math.round(n).toLocaleString("vi-VN") + "đ";
-const VISIBLE_BOOKINGS = 2;
 
 const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
-  { spot, pricePerHour, bookable, reason, conflict, highlighted, selected, onBook, onConflictTap },
+  { spot, pricePerHour, bookable, reason, conflict, highlighted, selected, onBook, onViewSchedule, onConflictTap },
   ref
 ) {
-  const [expanded, setExpanded] = useState(false);
   const meta = STATUS_META[spot.status];
   const KindIcon = spot.type === "ev" ? Zap : spot.type === "suv" ? Truck : CarFront;
   const upcoming = (spot.bookedIntervals || [])
     .filter((b) => new Date(b.endTime).getTime() > Date.now())
     .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
-  const first = upcoming.slice(0, VISIBLE_BOOKINGS);
-  const rest = upcoming.slice(VISIBLE_BOOKINGS);
-  const dimmed = !bookable;
+  const ownBooking = upcoming.find((booking) => booking.isMine);
+  const preview = ownBooking || upcoming[0];
 
   return (
     <motion.div
@@ -48,7 +46,7 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
       animate={{ opacity: 1, y: 0 }}
       onClick={conflict ? onConflictTap : undefined}
       className={clsx(
-        "relative bg-white rounded-[22px] p-3.5 transition-all min-h-[140px]",
+        "relative bg-white rounded-[20px] p-4 transition-all min-h-[184px]",
         highlighted
           ? "border-2 border-blue-600 ring-4 ring-blue-600/20 shadow-md"
           : selected
@@ -57,7 +55,7 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
         conflict && "cursor-pointer"
       )}
     >
-      <div className={clsx("flex gap-3 transition-opacity", dimmed && "opacity-55")}>
+      <div className="flex gap-3">
         {/* Cột thông tin */}
         <div className="flex-1 min-w-0 space-y-1.5">
           <div className="flex items-center gap-2 flex-wrap">
@@ -80,43 +78,6 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
             )}
           </div>
 
-          {/* Lịch đã đặt */}
-          {upcoming.length > 0 && (
-            <div className="pt-1 space-y-0.5">
-              {first.map((b, i) => (
-                <p key={`${b.startTime}-${i}`} className={clsx("text-[11px] flex items-center gap-1", b.isMine ? "text-blue-700 font-semibold" : "text-slate-600")}>
-                  <CalendarClock size={11} className="shrink-0 text-slate-400" />
-                  {fmtRange(b.startTime, b.endTime)}{b.isMine && " · Của bạn"}
-                </p>
-              ))}
-              <AnimatePresence initial={false}>
-                {expanded && (
-                  <motion.div
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: "auto", opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    className="overflow-hidden space-y-0.5"
-                  >
-                    {rest.map((b, i) => (
-                      <p key={`${b.startTime}-r${i}`} className="text-[11px] flex items-center gap-1 text-slate-600">
-                        <CalendarClock size={11} className="shrink-0 text-slate-400" />
-                        {fmtRange(b.startTime, b.endTime)}
-                      </p>
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-              {rest.length > 0 && (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); setExpanded((v) => !v); }}
-                  className="text-[11px] font-bold text-blue-600 inline-flex items-center gap-0.5 active:scale-95"
-                >
-                  {expanded ? <>Thu gọn <ChevronUp size={12} /></> : <>Xem thêm (+{rest.length}) <ChevronDown size={12} /></>}
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Cột giá + nút */}
@@ -134,6 +95,18 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
             Đặt ô này
           </button>
         </div>
+      </div>
+
+      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-slate-700 inline-flex items-center gap-1.5"><CalendarClock size={14} /> Lịch đặt {upcoming.length ? `(${upcoming.length})` : ""}</span>
+          {upcoming.length > 0 && <button type="button" onClick={(e) => { e.stopPropagation(); onViewSchedule(); }} className="shrink-0 font-bold text-blue-700">Xem tất cả</button>}
+        </div>
+        {preview ? (
+          <p className={clsx("mt-1.5 leading-5 break-words", preview.isMine ? "font-semibold text-blue-700" : "text-slate-600")}>
+            {preview.isMine ? "Bạn đã đặt: " : "Lượt gần nhất: "}{fmtRange(preview.startTime, preview.endTime)}
+          </p>
+        ) : <p className="mt-1.5 text-emerald-700">Chưa có lịch đặt sắp tới</p>}
       </div>
 
       {conflict ? (

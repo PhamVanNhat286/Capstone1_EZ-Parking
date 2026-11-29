@@ -34,7 +34,7 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 import { lots, Lot } from "@/lib/mock/lots";
-import { getLotsApi } from "@/lib/api";
+import { getLotsApi, getReservationsApi } from "@/lib/api";
 import { useStore } from "@/store";
 import BottomSheet from "@/components/ui/BottomSheet";
 import { getCurrentLotRate } from "@/lib/pricing";
@@ -67,6 +67,10 @@ function ExploreContent() {
   const user = useStore((s) => s.user);
   const vehicles = useStore((s) => s.vehicles);
   const activeBooking = useStore((s) => s.activeBooking);
+  const [activeTickets, setActiveTickets] = useState<Array<{
+    id: number; lot_name: string; slot_code: string; license_plate: string;
+    start_time: string; expected_end_time: string; status: string;
+  }>>([]);
   const addToast = useStore((s) => s.addToast);
   const cancelBooking = useStore((s) => s.cancelBooking);
   const favoriteLots = useStore((s) => s.favoriteLots || []);
@@ -82,6 +86,23 @@ function ExploreContent() {
     plate: "43A-123.45",
     type: "SUV",
   };
+
+  useEffect(() => {
+    if (!user?.token) { setActiveTickets([]); return; }
+    let cancelled = false;
+    const loadTickets = async () => {
+      try {
+        const result = await getReservationsApi(user.token, "active");
+        if (!cancelled && result.success && Array.isArray(result.data)) setActiveTickets(result.data);
+      } catch (error) {
+        console.warn("Không thể tải danh sách vé đang hoạt động:", error);
+      }
+    };
+    void loadTickets();
+    const onVisible = () => { if (document.visibilityState === "visible") void loadTickets(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { cancelled = true; document.removeEventListener("visibilitychange", onVisible); };
+  }, [user?.token]);
 
   // GPS Location state
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
@@ -648,8 +669,30 @@ function ExploreContent() {
         </div>
 
 
-        {/* 3.3 CARD ĐẶT CHỖ HIỆN TẠI (ACTIVE RESERVATION CARD) - CHỈ HIỆN KHI CÓ ĐƠN THỰC TẾ */}
-        {activeBooking && (
+        {activeTickets.length > 0 && (
+          <section className="space-y-2.5" aria-label="Vé của các xe đang hoạt động">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-sm font-bold text-slate-900">Vé của các xe ({activeTickets.length})</h2>
+              <Link href="/ve-dang-do" className="text-xs font-semibold text-blue-700">Xem tất cả</Link>
+            </div>
+            {activeTickets.map((ticket) => (
+              <div key={ticket.id} className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 truncate">{ticket.license_plate || "Xe đã đăng ký"} · Ô {ticket.slot_code}</p>
+                    <p className="text-xs text-slate-500 truncate">{ticket.lot_name}</p>
+                  </div>
+                  <span className={clsx("shrink-0 rounded-full px-2 py-1 text-[10px] font-bold", ticket.status === "entered" ? "bg-emerald-50 text-emerald-700" : "bg-blue-50 text-blue-700")}>{ticket.status === "entered" ? "Đang đỗ" : "Đã đặt cọc"}</span>
+                </div>
+                <p className="text-xs text-slate-600">{new Date(ticket.start_time).toLocaleString("vi-VN")} → {new Date(ticket.expected_end_time).toLocaleString("vi-VN")}</p>
+                <Link href={`/ve/EZ-${ticket.id}`} className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-xs font-bold text-white"><QrCode size={15} /> Mở vé QR của xe này</Link>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {/* Đơn đang chờ cọc hoặc đơn vừa thanh toán chưa kịp đồng bộ từ máy chủ */}
+        {activeBooking && (activeBooking.status === "holding" || !activeTickets.some((ticket) => ticket.id === activeBooking.backendId)) && (
           <div className="bg-white rounded-[22px] border border-slate-200/90 p-3.5 shadow-sm relative overflow-hidden">
             {/* Header Status Badge */}
             <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-100">

@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { getLotByIdApi, getReservationByIdApi, getRelocationOptionsApi, releaseSpotApi, cancelReservationApi, requestOccupiedSlotRefundApi, switchReservationSlotApi, type RelocationOption } from "@/lib/api";
+import { getLotByIdApi, getReservationByIdApi, getRelocationOptionsApi, cancelReservationApi, requestOccupiedSlotRefundApi, switchReservationSlotApi, type RelocationOption } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
 import { calculateDetailedFee } from "@/lib/pricing";
 import { useStore } from "@/store";
@@ -409,17 +409,14 @@ export default function TicketPage() {
             addToast(cancelRes.message || "Đã hủy đơn đặt chỗ thành công.", "info");
           }
         } else {
-          await releaseSpotApi(resId, user?.token);
-          addToast("Đã hủy đơn đặt chỗ.", "info");
+          throw new Error(cancelRes?.message || "Không hủy được vé trên máy chủ.");
         }
       }
-      cancelBooking();
+      if (activeBooking?.id === booking.id) cancelBooking();
       setShowCancel(false);
       router.replace("/lich-su");
-    } catch {
-      cancelBooking();
-      setShowCancel(false);
-      router.replace("/lich-su");
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Không hủy được vé. Vui lòng thử lại.", "error");
     }
   };
 

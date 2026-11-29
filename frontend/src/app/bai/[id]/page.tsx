@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { getLotByIdApi, getLotSlotsApi, holdSpotApi } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
-import { getMockSpots, type SpotView } from "@/lib/mock/spots";
+import { type SpotView } from "@/lib/mock/spots";
 import { clsx } from "clsx";
 import { useStore, type Vehicle } from "@/store";
 import { type Spot, type Kind, type Status } from "@/components/parking/ParkingSpotCard";
@@ -94,13 +94,13 @@ export default function ParkingMapPage() {
     ((lotId === "1" || lotId === "hai-chau-a") && favoriteLots.some((id) => id === "1" || id === "hai-chau-a")) ||
     ((lotId === "2" || lotId === "cau-rong") && favoriteLots.some((id) => id === "2" || id === "cau-rong"));
   const scrollRef = useRef<HTMLDivElement>(null);
+  const lastSelectedSpotRef = useRef<string | null>(null);
   const justReservedSpotRef = useRef<string | null>(null);
 
   const [lot, setLot] = useState({ name: fallbackLot.name, address: fallbackLot.address, price: fallbackLot.price });
   const [spots, setSpots] = useState<SpotView[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [usingMock, setUsingMock] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("empty");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(null);
   const [search, setSearch] = useState<SpotSearch | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const [showMap, setShowMap] = useState(false);
@@ -130,7 +130,8 @@ export default function ParkingMapPage() {
 
   const feeDetails = useMemo(() => {
     const start = new Date(startTime);
-    return calculateDetailedFee(lotId, formatHHmm(start), durationInfo?.hours || 1, lot.price, start);
+    const at = Number.isFinite(start.getTime()) ? start : new Date();
+    return calculateDetailedFee(lotId, formatHHmm(at), durationInfo?.hours || 1, lot.price, at);
   }, [lotId, startTime, durationInfo?.hours, lot.price]);
 
   const [showFeeBreakdown, setShowFeeBreakdown] = useState(false);
@@ -165,13 +166,10 @@ export default function ParkingMapPage() {
       const [apiSpots, apiLot] = await Promise.all([getLotSlotsApi(lotId, user?.token), getLotByIdApi(lotId)]);
       if (apiSpots !== null && apiSpots.length > 0) {
         setSpots(apiSpots.map(normalizeSlot));
-        setUsingMock(false);
         setLoadError(null);
       } else {
-        // Backend chưa có dữ liệu / không phản hồi → dùng dữ liệu mẫu
-        setSpots((prev) => (prev.length && !prev[0].dbId ? prev : getMockSpots(lotId)));
-        setUsingMock(true);
-        setLoadError(null);
+        setSpots([]);
+        setLoadError("Bãi này chưa có ô đỗ để hiển thị.");
       }
       if (apiLot) {
         const rate = Number(Array.isArray(apiLot.pricing_rules) ? apiLot.pricing_rules[0]?.hourly_rate : 0);
@@ -182,9 +180,8 @@ export default function ParkingMapPage() {
       }
     } catch (e) {
       console.warn("Auto refresh error:", e);
-      setSpots((prev) => (prev.length && !prev[0].dbId ? prev : getMockSpots(lotId)));
-      setUsingMock(true);
-      setLoadError(null);
+      setSpots([]);
+      setLoadError("Không tải được ô đỗ từ máy chủ. Kiểm tra backend rồi thử lại.");
     } finally {
       setIsRefreshing(false);
       setLoaded(true);
@@ -193,6 +190,7 @@ export default function ParkingMapPage() {
 
   useEffect(() => {
     setSpotId(null);
+    lastSelectedSpotRef.current = null;
     setLot({ name: fallbackLot.name, address: fallbackLot.address, price: fallbackLot.price });
     setSpots([]);
     setLoaded(false);
@@ -244,7 +242,9 @@ export default function ParkingMapPage() {
         const conflict = conflictsWith(s, search).length > 0;
         const suitable = isSuitable(s, car, needsCharging);
         // Khi lọc theo giờ tương lai, ô đang có xe lúc này vẫn có thể trống trong khung đã chọn
-        const freeInWindow = search ? s.status !== "disabled" && !conflict && (s.status === "empty" || new Date(search.start).getTime() > Date.now() + 3600_000) : s.status === "empty";
+        const freeInWindow = search
+          ? s.status !== "disabled" && !conflict && (s.status === "empty" || ((s.bookedIntervals?.length || 0) > 0 && new Date(search.start).getTime() > Date.now()))
+          : s.status === "empty";
         const bookable = freeInWindow && suitable && !!car;
         const reason = bookable ? undefined
           : s.status === "disabled" ? "Ô đang bảo trì"
@@ -285,6 +285,7 @@ export default function ParkingMapPage() {
   }
 
   function applySearch(next: SpotSearch) {
+    lastSelectedSpotRef.current = null;
     setSearch(next);
     setStatusFilter(null);
     setStartTime(next.start);
@@ -295,7 +296,12 @@ export default function ParkingMapPage() {
   }
 
   function bookSpot(s: Spot) {
-    if (search && new Date(search.start).getTime() >= Date.now()) {
+    if (lastSelectedSpotRef.current && lastSelectedSpotRef.current !== s.id) {
+      // Mỗi ô có lịch riêng; không mang giờ vừa nhập ở ô trước sang ô mới.
+      setStartTime("");
+      setEndTime("");
+      setSearch(null);
+    } else if (search && new Date(search.start).getTime() >= Date.now()) {
       setStartTime(search.start);
       setEndTime(search.end);
     } else if (new Date(startTime).getTime() < Date.now()) {
@@ -304,6 +310,7 @@ export default function ParkingMapPage() {
       setStartTime(next);
       setEndTime(new Date(new Date(next).getTime() + prevDur).toISOString());
     }
+    lastSelectedSpotRef.current = s.id;
     pickSpot(s);
   }
 
@@ -327,6 +334,9 @@ export default function ParkingMapPage() {
 
   function pickVehicle(v: Vehicle) {
     setVehicleId(v.id); setSpotId(null);
+    lastSelectedSpotRef.current = null;
+    setStartTime(""); setEndTime("");
+    setSearch(null);
     setNeedsCharging(null);
     setDialog(v.type === "EV" ? "charge" : null);
   }
@@ -347,9 +357,6 @@ export default function ParkingMapPage() {
     }, 80);
   }
   async function reserve() {
-    if (usingMock && selected && !selected.dbId) {
-      toast("Đang dùng dữ liệu mẫu — kết nối backend để đặt ô thật.", "info"); return;
-    }
     if (!selected || !car || submitting || loadError || !selected.dbId) return;
     if (selected.status === "disabled" || conflictingBookings.length ||
       (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now())) {
@@ -358,8 +365,8 @@ export default function ParkingMapPage() {
     if (!durationInfo || !startTime || new Date(startTime).getTime() < Date.now() - 60_000) {
       toast(!durationInfo && startTime && endTime ? "Thời gian đặt tối thiểu 1 giờ." : "Hãy chọn giờ vào trong tương lai.", "error"); return;
     }
-    if (booking && ["holding", "paid", "entered"].includes(booking.status)) {
-      toast("Bạn đã có một lượt đặt chỗ đang hoạt động", "error"); return;
+    if (booking?.status === "holding" && booking.holdExpiresAt > Date.now()) {
+      toast("Bạn đang có một đơn chờ thanh toán cọc. Hoàn tất đơn đó trước khi đặt xe tiếp theo.", "error"); return;
     }
     setSubmitting(true);
     try {
@@ -531,6 +538,7 @@ export default function ParkingMapPage() {
             highlighted={highlightId === spot.id}
             selected={selected?.id === spot.id}
             onBook={() => bookSpot(spot)}
+            onViewSchedule={() => { setScheduleSpotId(spot.id); setShowLotSchedule(true); }}
             onConflictTap={() => handleConflictTap(spot.id)}
           />
         ))
@@ -655,19 +663,19 @@ export default function ParkingMapPage() {
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    {feeDetails.isCrossTier
+                    {durationInfo && (feeDetails.isCrossTier
                       ? `Bình quân: ${money(feeDetails.averageRate)}/giờ`
-                      : `Đơn giá: ${money(feeDetails.averageRate)}/giờ`}
+                      : `Đơn giá: ${money(feeDetails.averageRate)}/giờ`)}
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-xl text-blue-600 font-black">{money(feeDetails.totalFee)}</p>
+                  <p className="text-xl text-blue-600 font-black">{durationInfo ? money(feeDetails.totalFee) : "—"}</p>
                   <p className="text-[10px] text-slate-500">Cọc: <b className="text-slate-800">{money(DEPOSIT)}</b></p>
                 </div>
               </div>
 
               {/* Bảng chi tiết từng giờ */}
-              {showFeeBreakdown && (
+              {showFeeBreakdown && durationInfo && (
                 <div className="mt-2.5 p-2 bg-white rounded-xl border border-slate-200 text-xs space-y-1">
                   <div className="text-[10px] font-bold text-slate-400 uppercase border-b pb-1 mb-1">
                     Chi tiết cước từng giờ:

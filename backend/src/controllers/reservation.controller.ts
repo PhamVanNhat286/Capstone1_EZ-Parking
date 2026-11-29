@@ -130,7 +130,32 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
         "SELECT id FROM vehicles WHERE user_id = $1 ORDER BY is_default DESC, id ASC LIMIT 1",
         [userId]
       );
-      finalVehicleId = vRes.rows[0]?.id || 1;
+      finalVehicleId = vRes.rows[0]?.id;
+    }
+
+    // Một tài khoản được đặt cho nhiều xe, nhưng mỗi xe chỉ có một lịch
+    // đang hoạt động trong cùng khoảng thời gian. Khóa xe để tránh hai yêu cầu
+    // đồng thời giữ hai ô khác nhau cho cùng một biển số.
+    const ownedVehicle = finalVehicleId ? await client.query(
+      "SELECT id FROM vehicles WHERE id=$1 AND user_id=$2 FOR UPDATE",
+      [finalVehicleId, userId]
+    ) : null;
+    if (!ownedVehicle?.rowCount) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ success: false, message: "Hãy chọn một xe thuộc tài khoản của bạn." });
+      return;
+    }
+    const vehicleOverlap = await client.query(`
+      SELECT id FROM reservations
+      WHERE user_id=$1 AND vehicle_id=$2 AND status IN ('holding', 'paid', 'entered')
+        AND start_time < $4::timestamptz AND expected_end_time > $3::timestamptz
+        AND (status <> 'holding' OR hold_expires_at > NOW())
+      LIMIT 1
+    `, [userId, finalVehicleId, sTime, eTime]);
+    if (vehicleOverlap.rowCount) {
+      await client.query("ROLLBACK");
+      res.status(409).json({ success: false, message: "Xe này đã có lịch đặt trong khoảng giờ đã chọn. Hãy chọn giờ khác hoặc xe khác." });
+      return;
     }
 
     // Tính thời gian hết hạn giữ chỗ (hold_expires_at)

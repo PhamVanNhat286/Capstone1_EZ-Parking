@@ -22,7 +22,7 @@ import { clsx } from "clsx";
 import { QRCodeSVG } from "qrcode.react";
 import { useStore, Booking } from "@/store";
 import { lots } from "@/lib/mock/lots";
-import { getActiveReservationApi, releaseSpotApi } from "@/lib/api";
+import { cancelReservationApi, getReservationsApi, releaseSpotApi } from "@/lib/api";
 
 const LOT_NAMES: Record<string, { name: string; address: string }> = {
   "1": { name: "Bãi Hải Châu A", address: "15 Lê Duẩn, Q. Hải Châu, Đà Nẵng" },
@@ -44,21 +44,23 @@ function VeDangDoContent() {
   const addToast = useStore((s) => s.addToast);
   const cancelBooking = useStore((s) => s.cancelBooking);
 
-  const activeVehicle = vehicles.find((v) => v.isPrimary) || vehicles[0] || {
-    plate: "43A-123.45",
-    type: "SUV",
+  const [activeDbItems, setActiveDbItems] = useState<any[]>([]);
+  const [selectedReservationId, setSelectedReservationId] = useState<number | null>(null);
+  const activeDbItem = activeDbItems.find((item) => Number(item.id) === selectedReservationId) || activeDbItems[0] || null;
+  const activeVehicle = vehicles.find((v) => v.id === String(activeDbItem?.vehicle_id || activeBooking?.vehicleId)) || {
+    plate: activeDbItem?.license_plate || "Xe đã đăng ký",
+    type: activeDbItem?.vehicle_type || "Sedan",
   };
 
-  // DB active reservation
-  const [activeDbItem, setActiveDbItem] = useState<any | null>(null);
+  // Mỗi xe có một đơn và một vé riêng.
   const [isLoading, setIsLoading] = useState(false);
 
   const loadFromApi = async () => {
     setIsLoading(true);
     try {
-      const res = await getActiveReservationApi(user?.token);
-      if (res && res.success) {
-        setActiveDbItem(res.data || null);
+      const res = await getReservationsApi(user?.token, "active");
+      if (res && res.success && Array.isArray(res.data)) {
+        setActiveDbItems(res.data);
       }
     } catch (err) {
       console.warn("Lỗi tải vé active:", err);
@@ -99,7 +101,7 @@ function VeDangDoContent() {
   };
 
   const effectiveBooking = useMemo(() => {
-    const candidate = activeBooking || (activeDbItem ? {
+    const candidate = activeDbItem ? {
       id: `EZ-${activeDbItem.id}`,
       backendId: activeDbItem.id,
       lotId: String(activeDbItem.parking_lot_id),
@@ -111,7 +113,7 @@ function VeDangDoContent() {
       holdExpiresAt: activeDbItem.hold_expires_at ? new Date(activeDbItem.hold_expires_at).getTime() : Date.now() + 10 * 60 * 1000,
       arrivalExpiresAt: activeDbItem.arrival_expires_at ? new Date(activeDbItem.arrival_expires_at).getTime() : 0,
       createdAt: new Date(activeDbItem.created_at || Date.now()).getTime(),
-    } as Booking : null);
+    } as Booking : activeBooking;
 
     if (candidate && ["holding", "paid", "entered"].includes(candidate.status)) {
       return candidate;
@@ -146,13 +148,18 @@ function VeDangDoContent() {
   const handleCancel = async () => {
     if (effectiveBooking?.backendId) {
       try {
-        await releaseSpotApi(effectiveBooking.backendId, user?.token);
+        const result = effectiveBooking.status === "holding"
+          ? await releaseSpotApi(effectiveBooking.backendId, user?.token)
+          : await cancelReservationApi(effectiveBooking.backendId, user?.token);
+        if (!result?.success) throw new Error(result?.message || "Không hủy được vé.");
       } catch (e) {
-        console.warn("Lỗi hủy đặt chỗ backend:", e);
+        addToast(e instanceof Error ? e.message : "Không hủy được vé. Vui lòng thử lại.", "error");
+        return;
       }
     }
-    cancelBooking();
-    setActiveDbItem(null);
+    if (activeBooking?.backendId === effectiveBooking?.backendId) cancelBooking();
+    setActiveDbItems((items) => items.filter((item) => Number(item.id) !== effectiveBooking?.backendId));
+    setSelectedReservationId(null);
     addToast("Đã hủy đặt chỗ thành công", "info");
     router.push("/kham-pha");
   };
@@ -187,6 +194,18 @@ function VeDangDoContent() {
 
       {/* Content */}
       <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pb-4 space-y-4 pt-1">
+        {activeDbItems.length > 1 && (
+          <section className="space-y-2" aria-label="Chọn vé theo xe">
+            <h2 className="text-sm font-bold text-slate-800">Vé của các xe ({activeDbItems.length})</h2>
+            {activeDbItems.map((item) => (
+              <button key={item.id} type="button" onClick={() => { setSelectedReservationId(Number(item.id)); setQrModalOpen(false); }}
+                className={clsx("w-full rounded-xl border p-3 text-left flex items-center justify-between gap-3 bg-white", Number(activeDbItem?.id) === Number(item.id) ? "border-blue-500" : "border-slate-200")}>
+                <span className="min-w-0"><b className="block text-sm truncate">{item.license_plate || "Xe đã đăng ký"} · Ô {item.slot_code}</b><span className="block text-xs text-slate-500 truncate">{item.lot_name}</span></span>
+                <span className="shrink-0 text-xs font-semibold text-blue-700">Xem vé</span>
+              </button>
+            ))}
+          </section>
+        )}
         {effectiveBooking && lotInfo ? (
           <div className="bg-white rounded-2xl shadow-md border border-slate-200/80 overflow-hidden">
             {/* Header Status Bar */}
@@ -386,7 +405,7 @@ function VeDangDoContent() {
 
             <div className="w-64 h-64 bg-white rounded-3xl p-4 shadow-2xl flex items-center justify-center border-4 border-blue-500">
               <QRCodeSVG
-                value={`EZSPACE-TICKET:${effectiveBooking.id}:${effectiveBooking.spotId}`}
+                value={effectiveBooking.backendId ? JSON.stringify({ reservation_id: effectiveBooking.backendId }) : effectiveBooking.id}
                 size={210}
                 level="H"
                 includeMargin={false}
