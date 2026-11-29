@@ -89,7 +89,10 @@ export async function loadSnapshot(client: PoolClient, managerId: string) {
 async function log(client: PoolClient, manager: string, lot: string | null, action: string, table: string, entityId: string, before: any, after: any, note: string) {
   const values = [manager, lot, action, table, entityId, before === null ? null : JSON.stringify(publicJson(before)), JSON.stringify(publicJson(after)), note];
   await client.query('INSERT INTO audit_logs(user_id,parking_lot_id,action,entity_type,entity_id,old_value,new_value,note) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', values);
-  if (lot) await client.query('INSERT INTO manager_history(manager_id,parking_lot_id,action_type,old_value,new_value,note) VALUES($1,$2,$3,$4,$5,$6)', [manager, lot, action, values[5], values[6], note]);
+  // Gate events are recorded in audit_logs because manager_action_type has no gate actions.
+  if (lot && action !== 'CHECK_IN' && action !== 'CHECK_OUT') {
+    await client.query('INSERT INTO manager_history(manager_id,parking_lot_id,action_type,old_value,new_value,note) VALUES($1,$2,$3,$4,$5,$6)', [manager, lot, action, values[5], values[6], note]);
+  }
 }
 // Column/table names below are application constants, never request input.
 async function write(client: PoolClient, table: string, fields: Record<string, any>, recordId?: string) {
