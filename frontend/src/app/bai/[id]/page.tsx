@@ -162,7 +162,9 @@ export default function ParkingMapPage() {
     getVehiclesApi(user.token).then((result) => {
       if (cancelled) return;
       if (!result?.success || !Array.isArray(result.data)) {
-        setVehicleSyncError(result?.message || "Không tải được danh sách xe. Vui lòng thử lại.");
+        setVehicleSyncError(result?.status === 401 || result?.status === 403
+          ? "Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục."
+          : result?.message || "Không tải được danh sách xe. Vui lòng thử lại.");
         return;
       }
       const serverVehicles: Vehicle[] = result.data.map((v: any) => ({
@@ -504,7 +506,7 @@ export default function ParkingMapPage() {
       {vehicleSyncError && <div role="alert" className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 flex items-center justify-between gap-2">
         <span>{vehicleSyncError}</span>
         {/đăng nhập|token|phiên|xác thực/i.test(vehicleSyncError)
-          ? <Link href="/dang-nhap" className="shrink-0 font-bold underline">Đăng nhập</Link>
+          ? <Link href={`/dang-nhap?from=${encodeURIComponent(`/bai/${lotId}`)}`} className="shrink-0 font-bold underline">Đăng nhập</Link>
           : <button type="button" onClick={() => setVehicleReloadKey((key) => key + 1)} className="shrink-0 font-bold underline">Thử lại</button>}
       </div>}
     </header>
