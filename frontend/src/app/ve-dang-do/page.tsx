@@ -75,14 +75,15 @@ function VeDangDoContent() {
 
   // Realtime clock
   const [now, setNow] = useState(Date.now());
-  const [parkedSeconds, setParkedSeconds] = useState(8315);
   useEffect(() => {
     const interval = setInterval(() => {
       setNow(Date.now());
-      setParkedSeconds((s) => s + 1);
     }, 1000);
     return () => clearInterval(interval);
   }, []);
+  const checkInAt = activeDbItem?.check_in_at ? new Date(activeDbItem.check_in_at).getTime() : 0;
+  const parkedSeconds = Number.isFinite(checkInAt) && checkInAt > 0
+    ? Math.max(0, Math.floor((now - checkInAt) / 1000)) : 0;
 
   // QR Modal
   const [qrModalOpen, setQrModalOpen] = useState(false);
@@ -284,7 +285,7 @@ function VeDangDoContent() {
                 <div className="flex items-center gap-2 bg-blue-50 p-2.5 rounded-xl border border-blue-100">
                   <Camera size={16} className="text-blue-600 shrink-0" />
                   <span className="text-xs text-slate-700 font-medium">
-                    Camera AI đã nhận dạng biển <strong>{activeVehicle.plate}</strong>
+                    Biển số đã đăng ký: <strong>{activeVehicle.plate}</strong>
                   </span>
                 </div>
               )}

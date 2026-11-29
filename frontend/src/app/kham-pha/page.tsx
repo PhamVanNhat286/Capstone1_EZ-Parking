@@ -34,7 +34,7 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 import { lots, Lot } from "@/lib/mock/lots";
-import { getLotsApi, getReservationsApi } from "@/lib/api";
+import { getLotsApi, getReservationsApi, releaseSpotApi } from "@/lib/api";
 import { useStore } from "@/store";
 import BottomSheet from "@/components/ui/BottomSheet";
 import { getCurrentLotRate } from "@/lib/pricing";
@@ -692,7 +692,7 @@ function ExploreContent() {
         )}
 
         {/* Đơn đang chờ cọc hoặc đơn vừa thanh toán chưa kịp đồng bộ từ máy chủ */}
-        {activeBooking && (activeBooking.status === "holding" || !activeTickets.some((ticket) => ticket.id === activeBooking.backendId)) && (
+        {activeBooking?.status === "holding" && activeBooking.holdExpiresAt > now && (
           <div className="bg-white rounded-[22px] border border-slate-200/90 p-3.5 shadow-sm relative overflow-hidden">
             {/* Header Status Badge */}
             <div className="flex items-center justify-between pb-2 mb-3 border-b border-slate-100">
@@ -816,15 +816,21 @@ function ExploreContent() {
                 </div>
 
                 <p className="text-xs text-slate-600 bg-amber-50/60 p-2 rounded-lg border border-amber-100">
-                  ⚠️ Vui lòng đến bãi đỗ trước khi hết thời gian giữ chỗ để không bị hủy lượt.
+                  Vui lòng thanh toán cọc trước khi hết thời gian giữ chỗ.
                 </p>
 
                 <div className="grid grid-cols-2 gap-2 pt-0.5">
                   <button
-                    onClick={() => {
-                      cancelBooking();
-                      setDemoParkingState("ENTERED");
-                      addToast("Đã hủy giữ chỗ thành công", "info");
+                    onClick={async () => {
+                      if (!activeBooking?.backendId) return;
+                      try {
+                        const result = await releaseSpotApi(activeBooking.backendId, user?.token);
+                        if (!result?.success) throw new Error(result?.message || "Không hủy được giữ chỗ.");
+                        cancelBooking();
+                        addToast("Đã hủy giữ chỗ thành công", "info");
+                      } catch (error) {
+                        addToast(error instanceof Error ? error.message : "Không hủy được giữ chỗ.", "error");
+                      }
                     }}
                     className="py-2.5 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-rose-600 font-bold text-xs transition active:scale-95"
                   >
