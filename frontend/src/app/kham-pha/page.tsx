@@ -11,10 +11,12 @@ import {
   MapPin,
   Bell,
   ChevronDown,
+  ChevronRight,
   Car,
   Zap,
   Umbrella,
   Navigation,
+  Tag,
   Clock,
   PlusCircle,
   CreditCard,
@@ -189,8 +191,8 @@ function ExploreContent() {
   }, []);
 
   // Filter chips state
-  const [activeFilter, setActiveFilter] = useState("Gần nhất");
-  const filters = ["Gần nhất", "Sạc xe điện (EV)", "Có mái che"];
+  const [activeFilter, setActiveFilter] = useState("");
+  const filters = ["Sạc xe điện (EV)", "Có mái che"];
 
   // Search & Typewriter state
   const [searchQuery, setSearchQuery] = useState("");
@@ -394,8 +396,6 @@ function ExploreContent() {
       result = result.filter((l) => l.available.ev > 0 || l.labels.some((lbl) => lbl.toLowerCase().includes("ev")));
     } else if (activeFilter === "Có mái che") {
       result = result.filter((l) => l.labels.some((lbl) => lbl.toLowerCase().includes("mái che")));
-    } else if (activeFilter === "Gần nhất") {
-      result.sort((a, b) => (a.distance ?? 999) - (b.distance ?? 999));
     } else {
       // Mặc định: Nếu có GPS, ưu tiên hiển thị bãi gần nhất trước
       if (userLocation) {
@@ -421,10 +421,10 @@ function ExploreContent() {
     .toUpperCase();
 
   return (
-    <div className="relative w-full min-h-screen flex flex-col bg-gradient-to-b from-[#FFFFFF] via-[#F8FAFC] to-[#F1F5F9] text-slate-800 font-sans pb-6">
+    <div className="relative w-full h-full min-h-full overflow-hidden flex flex-col bg-[#F1F5F9] text-slate-800 font-sans">
 
       {/* ================= HEADER ================= */}
-      <header className="relative z-30 px-5 pt-2 pb-2.5 bg-white/95 backdrop-blur-md border-b border-slate-100 flex items-center justify-between shadow-xs">
+      <header className="relative z-30 px-5 pt-2.5 pb-2.5 shrink-0 bg-[#F1F5F9] border-b border-slate-200/70 flex items-center justify-between">
         {/* User Avatar + Greeting + Location */}
         <div className="flex items-center gap-2.5">
           <div className="relative">
@@ -492,8 +492,8 @@ function ExploreContent() {
             className={clsx(
               "px-2 py-1 rounded-full text-[10px] font-bold border flex items-center gap-1 transition active:scale-95 cursor-pointer",
               isGpsActive
-                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                : "bg-slate-100 text-slate-600 border-slate-200"
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200 shadow-xs"
+                : "bg-white text-slate-600 border-slate-200/80 shadow-xs"
             )}
           >
             <Navigation size={10} className={clsx(isGpsActive ? "text-emerald-600" : "text-slate-500", isLocating && "animate-spin")} />
@@ -503,7 +503,7 @@ function ExploreContent() {
           <button
             onClick={() => setSheetContent("notif")}
             type="button"
-            className="relative w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 active:scale-95 transition flex items-center justify-center text-slate-700"
+            className="relative w-9 h-9 rounded-full bg-white border border-slate-200/80 shadow-sm hover:bg-slate-50 active:scale-95 transition flex items-center justify-center text-slate-700"
           >
             <div className="animate-bell-wiggle inline-flex">
               <Bell size={18} />
@@ -516,7 +516,7 @@ function ExploreContent() {
       </header>
 
       {/* ================= 3. SCROLLABLE CONTAINER ================= */}
-      <main className="flex-1 overflow-y-auto no-scrollbar px-4 space-y-4 pt-3 pb-8">
+      <main className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 space-y-4 pt-3 pb-6">
 
         {/* 3.1 SEARCH BAR WITH KEYBOARD INPUT & REAL VOICE RECOGNITION */}
         <div ref={searchContainerRef} className="relative z-30">
@@ -792,7 +792,7 @@ function ExploreContent() {
                     className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 text-white font-bold text-xs shadow-md shadow-amber-500/20 flex items-center justify-center gap-1.5 transition active:scale-95"
                   >
                     <CreditCard size={14} />
-                    Thanh toán cọc (20k)
+                    Thanh toán cọc (50k)
                   </Link>
                 </div>
               </div>
@@ -919,13 +919,12 @@ function ExploreContent() {
               return (
                 <button
                   key={chip}
-                  onClick={() => setActiveFilter(isActive ? "Gần nhất" : chip)}
+                  onClick={() => setActiveFilter(isActive ? "" : chip)}
                   className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 ${isActive
-                      ? "bg-blue-600 text-white shadow-sm shadow-blue-500/25 scale-[1.02]"
-                      : "bg-white text-slate-600 border border-slate-200/90 hover:bg-slate-50"
+                    ? "bg-blue-600 text-white shadow-sm shadow-blue-500/25 scale-[1.02]"
+                    : "bg-white text-slate-600 border border-slate-200/90 hover:bg-slate-50"
                     }`}
                 >
-                  {chip === "Gần nhất" && <Navigation size={13} />}
                   {chip === "Sạc xe điện (EV)" && (
                     <Zap size={13} className={isActive ? "text-amber-300" : "text-emerald-500"} />
                   )}
@@ -1150,7 +1149,7 @@ function ExploreContent() {
 
 export default function ExplorePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-50" />}>
+    <Suspense fallback={<div className="h-full bg-[#F1F5F9]" />}>
       <ExploreContent />
     </Suspense>
   );

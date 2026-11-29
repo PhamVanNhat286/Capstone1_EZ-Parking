@@ -1,58 +1,73 @@
 'use client';
 
-import { API_BASE_URL } from '@/lib/config';
-
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { ArrowLeft, Clock3, CreditCard, LoaderCircle } from 'lucide-react';
+import { API_BASE_URL } from '@/lib/config';
 import { useStore } from '@/store';
 import { lots } from '@/lib/mock/lots';
 import { getLotByIdApi } from '@/lib/api';
-import { formatBookingTime } from '@/lib/booking-time';
+import { formatBookingRange } from '@/lib/booking-time';
 import { calculateDetailedFee } from '@/lib/pricing';
 
 const DEPOSIT = 50_000;
-const formatDateDMY = (date: Date) =>
-  `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
+const money = (n: number) => Math.max(0, Math.round(n)).toLocaleString('vi-VN') + 'đ';
 
 export default function VNPayPage() {
   const router = useRouter();
   const booking = useStore((state) => state.activeBooking);
   const vehicles = useStore((state) => state.vehicles);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const fallbackRate = lots.find((lot) => lot.id === booking?.lotId)?.price ?? 0;
-  const [hourlyRate, setHourlyRate] = useState(fallbackRate);
-  const [lotName, setLotName] = useState(lots.find((lot) => lot.id === booking?.lotId)?.name || booking?.lotId || 'Chưa có');
+  const [now, setNow] = useState(Date.now());
+
+  const fallbackLot = lots.find((lot) => lot.id === booking?.lotId) || lots[0];
+  const [hourlyRate, setHourlyRate] = useState(fallbackLot.price);
+  const [lotName, setLotName] = useState(fallbackLot.name);
+
   const hours = booking?.estimatedHours || 2;
   const feeDetails = calculateDetailedFee(
     booking?.lotId || '1',
     booking?.startTime || '',
     hours,
-    hourlyRate || fallbackRate || 15000,
+    hourlyRate || 15000,
     booking?.createdAt ? new Date(booking.createdAt) : new Date()
   );
-  const estimatedTotal = Math.max(0, Math.round(feeDetails.totalFee));
+
   const vehicle = vehicles.find((item) => item.id === booking?.vehicleId);
-  const startTime = formatBookingTime(booking?.startTime);
-  const endTime = formatBookingTime(booking?.endTime);
+  const parkingTimeRange = formatBookingRange(booking?.startTime, booking?.endTime);
+
+  const remaining = booking?.status === 'holding' ? Math.max(0, Math.ceil((booking.holdExpiresAt - now) / 1000)) : 0;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!booking?.lotId) return;
     let cancelled = false;
-    setHourlyRate(lots.find((lot) => lot.id === booking.lotId)?.price ?? 0);
-    setLotName(lots.find((lot) => lot.id === booking.lotId)?.name || booking.lotId);
+    const base = lots.find((lot) => lot.id === booking.lotId) || lots[0];
+    setHourlyRate(base.price);
+    setLotName(base.name);
     void getLotByIdApi(booking.lotId).then((lot) => {
       if (cancelled || !lot) return;
       if (lot.name) setLotName(lot.name);
       const price = Number(lot.pricing_rules?.[0]?.hourly_rate || lot.price || 0);
       if (price > 0) setHourlyRate(price);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [booking?.lotId]);
 
+  const clock = (s: number) =>
+    `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+
   const startPayment = async () => {
-    if (!booking || booking.status !== 'holding' || booking.holdExpiresAt <= Date.now()) {
-      setError('Chỗ giữ đã hết hạn. Vui lòng đặt chỗ lại.');
+    if (!booking || booking.status !== 'holding' || remaining <= 0) {
+      setError('Chỗ giữ đã hết hạn. Vui lòng quay lại đặt chỗ mới.');
       return;
     }
     setLoading(true);
@@ -72,41 +87,128 @@ export default function VNPayPage() {
     }
   };
 
+  if (!booking || booking.status !== 'holding') {
+    return (
+      <div className="min-h-full bg-slate-50 p-6 flex flex-col justify-center text-center">
+        <h2 className="text-xl font-extrabold text-slate-900">Không tìm thấy lượt giữ chỗ</h2>
+        <p className="text-slate-500 text-sm mt-2">Vui lòng chọn lại ô đỗ trước khi thanh toán.</p>
+        <button
+          onClick={() => router.replace('/kham-pha')}
+          className="mt-5 bg-blue-600 text-white rounded-2xl py-3 font-bold"
+        >
+          Tìm bãi đỗ
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <main className="min-h-screen bg-[#f4f7f8] px-4 py-5 text-slate-900">
-      <div className="mx-auto max-w-[470px]">
-        <button onClick={() => router.replace(booking?.status === 'holding' && booking.holdExpiresAt > Date.now() ? '/dat-cho/' + encodeURIComponent(booking.spotId) : '/')} className="mb-5 text-sm font-medium text-blue-700">← Chọn phương thức thanh toán</button>
-        <div className="mb-5">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-blue-700">EZ-Space</p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900">Thanh toán qua VNPay</h1>
-          <p className="mt-1 text-sm text-slate-500">Chọn ngân hàng hoặc thẻ trên trang thanh toán VNPay.</p>
+    <div className="min-h-full flex flex-col bg-[#f1f5f9] text-slate-900">
+      {/* Header */}
+      <header className="bg-white sticky top-0 z-20 border-b border-slate-100 px-4 py-3 grid grid-cols-[36px_1fr_36px] items-center shadow-sm">
+        <button
+          aria-label="Quay lại"
+          onClick={() => router.replace(`/dat-cho/${encodeURIComponent(booking.spotId)}`)}
+          className="w-9 h-9 bg-slate-100 rounded-full grid place-items-center active:scale-95 transition-transform"
+        >
+          <ArrowLeft size={19} />
+        </button>
+        <div className="text-center">
+          <h1 className="font-extrabold text-base text-slate-900">Thanh toán</h1>
+          <p className="text-[11px] text-slate-500">VNPay</p>
+        </div>
+        <div className="w-9 h-9" />
+      </header>
+
+      <div className="p-4 space-y-4 flex-1">
+        {/* Đồng hồ giữ chỗ */}
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Clock3 size={18} className="text-amber-600" />
+            <span className="text-xs font-bold text-amber-900">Thời gian giữ ô còn lại:</span>
+          </div>
+          <span className="text-base font-black tabular-nums text-amber-700">{clock(remaining)}</span>
         </div>
 
-        <section className="overflow-hidden rounded-[26px] border border-blue-100 bg-white shadow-[0_18px_50px_rgba(15,23,42,0.08)]">
-          <div className="bg-blue-700 px-5 py-5 text-white">
-            <p className="text-sm text-blue-100">Tiền cọc cần thanh toán</p>
-            <p className="mt-1 text-[34px] font-extrabold tracking-tight">{DEPOSIT.toLocaleString('vi-VN')} đ</p>
-            <p className="mt-1 text-xs text-blue-100">Đơn {booking?.id || 'Chưa có'}</p>
-          </div>
-          <div className="space-y-3 p-5 text-sm">
-            <div className="flex justify-between gap-3"><span className="text-slate-500">Bãi đỗ</span><strong className="text-right">{lotName}</strong></div>
-            <div className="flex justify-between gap-3"><span className="text-slate-500">Ô đỗ</span><strong>{booking?.spotId || 'Chưa có'}</strong></div>
-            <div className="flex justify-between gap-3"><span className="text-slate-500">Biển số</span><strong className="text-right">{vehicle?.plate || 'Chưa có'}</strong></div>
-            <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
-              <div className="rounded-xl bg-slate-50 p-3"><span className="text-xs text-slate-500">Ngày giờ vào dự kiến</span><strong className="mt-1 block">{startTime}</strong></div>
-              <div className="rounded-xl bg-slate-50 p-3"><span className="text-xs text-slate-500">Ngày giờ ra dự kiến</span><strong className="mt-1 block">{endTime}</strong></div>
+        {/* Card VNPay */}
+        <section className="bg-gradient-to-br from-sky-600 to-blue-800 rounded-3xl p-5 text-white shadow-lg shadow-blue-500/20 space-y-3">
+          <div className="flex justify-between items-center">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-white/20 backdrop-blur-md grid place-items-center">
+                <CreditCard size={18} className="text-white" />
+              </div>
+              <span className="text-sm font-bold text-blue-100">VNPay</span>
             </div>
-            <div className="flex justify-between gap-3"><span className="text-slate-500">Thời lượng dự kiến</span><strong>{hours} giờ</strong></div>
-            <div className="flex justify-between gap-3"><span className="text-slate-500">Giá đỗ dự kiến</span><strong>{estimatedTotal.toLocaleString('vi-VN')} đ</strong></div>
-            <div className="flex justify-between gap-3 border-t border-dashed border-slate-200 pt-3"><span className="text-slate-500">Tiền cọc thanh toán ngay</span><strong className="text-blue-700">{DEPOSIT.toLocaleString('vi-VN')} đ</strong></div>
+          </div>
+          <div>
+            <p className="text-xs text-blue-100">Số tiền cần thanh toán</p>
+            <p className="text-3xl font-black tracking-tight">{money(DEPOSIT)}</p>
+          </div>
+          <div className="pt-2 border-t border-white/15 text-xs text-blue-100">
+            Chọn ngân hàng hoặc thẻ trên cổng <b className="text-white font-black">VNPay</b>
           </div>
         </section>
 
-        {error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
-        <button onClick={startPayment} disabled={loading || !booking} className="mt-5 w-full rounded-2xl bg-blue-600 py-4 font-semibold text-white disabled:bg-slate-300">
-          {loading ? 'Đang chuyển đến VNPay...' : 'Tiếp tục thanh toán'}
-        </button>
+        {/* Card Chi tiết đặt chỗ */}
+        <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 space-y-3 text-sm">
+          <h3 className="font-extrabold text-sm text-slate-800">Thông tin đặt chỗ</h3>
+          <div className="flex justify-between text-slate-600 text-xs">
+            <span>Bãi đỗ</span>
+            <strong className="text-slate-900 text-right">{lotName}</strong>
+          </div>
+          <div className="flex justify-between text-slate-600 text-xs">
+            <span>Ô đỗ xe</span>
+            <strong className="text-blue-700 font-extrabold">{booking.spotId}</strong>
+          </div>
+          <div className="flex justify-between text-slate-600 text-xs">
+            <span>Biển số xe</span>
+            <strong className="text-slate-900">{vehicle?.plate || 'Chưa rõ biển số'}</strong>
+          </div>
+          <div className="flex justify-between gap-3 text-slate-600 text-xs">
+            <span className="shrink-0">Thời gian đỗ</span>
+            <strong className="text-slate-900 text-right tabular-nums">{parkingTimeRange}</strong>
+          </div>
+          <div className="flex justify-between text-slate-600 text-xs">
+            <span>Thời lượng dự kiến</span>
+            <strong className="text-slate-900">{hours} giờ</strong>
+          </div>
+          <div className="border-t border-dashed border-slate-200 pt-3 flex justify-between items-center">
+            <span className="text-xs font-semibold text-slate-600">Tổng phí dự kiến ({hours}h x {money(feeDetails.averageRate)})</span>
+            <strong className="text-slate-900 font-extrabold">{money(feeDetails.totalFee)}</strong>
+          </div>
+          <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 flex justify-between items-center">
+            <div>
+              <p className="font-extrabold text-xs text-blue-900">Tiền cọc thanh toán qua VNPay</p>
+              <p className="text-[10px] text-blue-700">Khấu trừ 100% khi xuất bãi</p>
+            </div>
+            <strong className="text-lg text-blue-700 font-black">{money(DEPOSIT)}</strong>
+          </div>
+        </section>
+
+        {error && (
+          <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-2xl p-3">
+            {error}
+          </div>
+        )}
+
+        {/* Nút hành động */}
+        <div className="pt-2">
+          <button
+            onClick={startPayment}
+            disabled={loading || remaining <= 0}
+            className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-2xl py-4 font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-blue-500/25 active:scale-95 transition"
+          >
+            {loading ? (
+              <>
+                <LoaderCircle className="animate-spin" size={19} />
+                <span>Đang chuyển đến VNPay...</span>
+              </>
+            ) : (
+              <span>Xác nhận</span>
+            )}
+          </button>
+        </div>
       </div>
-    </main>
+    </div>
   );
 }

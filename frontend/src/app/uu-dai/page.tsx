@@ -152,14 +152,14 @@ export default function PromotionsPage() {
   );
 
   return (
-    <div className="relative min-h-full bg-slate-50 flex flex-col font-sans text-slate-800 antialiased selection:bg-blue-100 selection:text-blue-700 pb-20">
-      
+    <div className="relative h-full min-h-full overflow-hidden bg-[#F1F5F9] flex flex-col font-sans text-slate-800 antialiased selection:bg-blue-100 selection:text-blue-700">
+
       {/* FIXED HEADER */}
-      <header className="sticky top-0 z-30 px-4 py-3 bg-white/95 backdrop-blur-md border-b border-slate-200/80 flex items-center justify-between shadow-xs">
+      <header className="shrink-0 z-30 px-4 py-3 bg-[#F1F5F9] border-b border-slate-200/70 flex items-center justify-between">
         <div className="flex items-center space-x-2.5">
           <button
             onClick={() => router.back()}
-            className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 transition flex items-center justify-center text-slate-700 cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-white border border-slate-200/80 shadow-xs hover:bg-slate-50 active:scale-95 transition flex items-center justify-center text-slate-700 cursor-pointer"
             aria-label="Quay lại"
           >
             <ArrowLeft size={18} />
@@ -169,18 +169,18 @@ export default function PromotionsPage() {
               <span>Ưu đãi & Khuyến mãi</span>
               <Sparkles size={16} className="text-amber-500 fill-amber-500" />
             </h1>
-            <p className="text-[10px] text-slate-400 font-medium">Kho voucher & mã giảm giá EZ-Space</p>
+            <p className="text-[10px] text-slate-500 font-medium">Kho voucher & mã giảm giá EZ-Space</p>
           </div>
         </div>
 
-        <div className="w-8 h-8 rounded-full bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full bg-white border border-amber-200 text-amber-600 shadow-xs flex items-center justify-center">
           <Gift size={16} />
         </div>
       </header>
 
       {/* 3. SCROLLABLE CONTENT */}
-      <main className="flex-1 overflow-y-auto no-scrollbar px-4 pt-3.5 space-y-4">
-        
+      <main className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 pt-3.5 pb-6 space-y-4">
+
         {/* Banner Hero Voucher */}
         <div className="relative rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 text-white p-4 overflow-hidden shadow-md shadow-blue-500/15">
           <div className="absolute -right-8 -bottom-8 w-32 h-32 bg-white/10 rounded-full blur-xl pointer-events-none" />
@@ -287,9 +287,9 @@ export default function PromotionsPage() {
 
                 {/* Đường cắt vé Voucher với 2 rãnh tròn khuyết */}
                 <div className="relative flex items-center px-3.5">
-                  <div className="absolute -left-2.5 w-5 h-5 bg-slate-50 border-r border-slate-200 rounded-full" />
+                  <div className="absolute -left-2.5 w-5 h-5 bg-[#F1F5F9] border-r border-slate-200 rounded-full" />
                   <div className="w-full border-b border-dashed border-slate-200" />
-                  <div className="absolute -right-2.5 w-5 h-5 bg-slate-50 border-l border-slate-200 rounded-full" />
+                  <div className="absolute -right-2.5 w-5 h-5 bg-[#F1F5F9] border-l border-slate-200 rounded-full" />
                 </div>
 
                 {/* Phần dưới của vé: Mã code và Nút hành động */}

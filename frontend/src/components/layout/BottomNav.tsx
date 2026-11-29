@@ -19,7 +19,8 @@ export default function BottomNav() {
     pathname.startsWith("/phuong-thuc-thanh-toan") ||
     pathname.startsWith("/xe-cua-toi") ||
     pathname.startsWith("/chinh-sach") ||
-    pathname.startsWith("/rut-tien")
+    pathname.startsWith("/rut-tien") ||
+    pathname.startsWith("/chi-tiet-quy-tien")
   ) {
     return null;
   }

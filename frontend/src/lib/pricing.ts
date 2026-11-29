@@ -153,7 +153,9 @@ export function getRateForHour(
   }
 
   // 2. Kiểm tra giờ đêm (22h - 6h)
-  const isNight = hour >= 22 || hour < 6;
+  const isNight = config.nightHours.some((n) =>
+    n.start > n.end ? hour >= n.start || hour < n.end : hour >= n.start && hour < n.end
+  );
   if (isNight) {
     return {
       rate: config.nightPrice,

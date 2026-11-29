@@ -162,9 +162,9 @@ function VeDangDoContent() {
   const isEntered = effectiveBooking?.status === "entered";
 
   return (
-    <div className="relative w-full min-h-screen bg-[#F1F5F9] font-sans flex flex-col text-slate-800">
+    <div className="relative w-full h-full min-h-full overflow-hidden bg-[#F1F5F9] font-sans flex flex-col text-slate-800">
       {/* Header */}
-      <header className="pt-3 pb-3 px-5 flex items-center justify-between">
+      <header className="pt-3 pb-3 px-5 shrink-0 flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-lg bg-blue-600 text-white font-black text-xs flex items-center justify-center shadow-sm">
@@ -186,7 +186,7 @@ function VeDangDoContent() {
       </header>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-5 pb-24 space-y-4 pt-1">
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pb-4 space-y-4 pt-1">
         {effectiveBooking && lotInfo ? (
           <div className="bg-white rounded-2xl shadow-md border border-slate-200/80 overflow-hidden">
             {/* Header Status Bar */}
@@ -418,7 +418,7 @@ function VeDangDoContent() {
 
 export default function VeDangDoPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#F1F5F9]" />}>
+    <Suspense fallback={<div className="h-full bg-[#F1F5F9]" />}>
       <VeDangDoContent />
     </Suspense>
   );

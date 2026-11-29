@@ -303,10 +303,10 @@ function HistoryContent() {
   };
 
   return (
-    <div className="relative w-full min-h-screen bg-[#F1F5F9] text-slate-800 font-sans flex flex-col pb-8">
+    <div className="relative w-full h-full min-h-full overflow-hidden bg-[#F1F5F9] text-slate-800 font-sans flex flex-col">
       
       {/* ================= APP HEADER ================= */}
-      <header className="pt-3 pb-2 px-5 flex items-center justify-between z-30">
+      <header className="pt-3 pb-2 px-5 shrink-0 flex items-center justify-between z-30">
         <div>
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-lg bg-blue-600 text-white font-black text-xs flex items-center justify-center shadow-sm">
@@ -373,7 +373,7 @@ function HistoryContent() {
       </AnimatePresence>
 
       {/* ================= SCROLLABLE CONTENT AREA ================= */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-5 space-y-4 pt-1">
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pb-4 space-y-4 pt-1">
         
         {/* Filter Chips */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
@@ -804,7 +804,7 @@ function HistoryContent() {
 
 export default function HistoryPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#F1F5F9]" />}>
+    <Suspense fallback={<div className="h-full bg-[#F1F5F9]" />}>
       <HistoryContent />
     </Suspense>
   );

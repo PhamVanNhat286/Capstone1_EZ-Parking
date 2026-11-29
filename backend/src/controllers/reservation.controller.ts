@@ -419,7 +419,8 @@ export const payDeposit = async (req: AuthRequest, res: Response): Promise<void>
       );
     }
 
-    const arrivalExpiresAt = arrivalDeadline(new Date(reservation.start_time));
+    const standardDeadline = arrivalDeadline(new Date(reservation.start_time));
+    const arrivalExpiresAt = new Date(Math.max(standardDeadline.getTime(), Date.now() + 20 * 60_000));
 
     // Cập nhật reservation sang trạng thái 'paid'
     await client.query(`

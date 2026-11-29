@@ -630,27 +630,18 @@ export default function TicketPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <span className="text-slate-500">Giờ đặt chỗ</span>
-                <p className="font-bold mt-1">
-                  {createdTimeFormatted || "--:--"}
-                </p>
-                {createdDateFormatted && (
-                  <p className="text-[11px] text-slate-500 mt-0.5">{createdDateFormatted}</p>
-                )}
-              </div>
-              <div>
-                <span className="text-slate-500">Thời gian đỗ</span>
-                <p className="font-bold mt-1">
-                  {booking.startTime && booking.endTime
-                    ? `${formatBookingTime(booking.startTime)} - ${formatBookingTime(booking.endTime)}`
-                    : `${booking.estimatedHours || 2} giờ`}
-                </p>
-                {parkingDateRange && (
-                  <p className="text-[11px] text-slate-500 mt-0.5">{parkingDateRange}</p>
-                )}
-              </div>
+            <div className="text-xs">
+              <span className="text-slate-500">Thời gian đỗ</span>
+              <p className="font-bold text-sm text-slate-900 mt-1">
+                {startTimeFormatted && endTimeFormatted
+                  ? `${startTimeFormatted} - ${endTimeFormatted}`
+                  : booking.startTime && booking.endTime
+                  ? `${formatClockTime(booking.startTime)} - ${formatClockTime(booking.endTime)}`
+                  : `${booking.estimatedHours || 2} giờ`}
+              </p>
+              {parkingDateRange && (
+                <p className="text-xs text-slate-600 mt-0.5">{parkingDateRange}</p>
+              )}
             </div>
 
             <div className="border-t border-slate-100 pt-3 text-xs space-y-2">

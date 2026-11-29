@@ -7,7 +7,7 @@ export function parkingHourlyRate(lotId: number, at: Date, fallbackRate: number)
   if (hour >= 22 || hour < 6) {
     if (lotId === 1) return 10000;
     if (lotId === 2 || lotId === 3) return 8000;
-    return Math.round(fallbackRate * 0.5);
+    return Math.round((fallbackRate || 20000) * 0.5);
   }
 
   const peak = lotId === 3
@@ -16,17 +16,19 @@ export function parkingHourlyRate(lotId: number, at: Date, fallbackRate: number)
   if (peak) {
     if (lotId === 1) return 25000;
     if (lotId === 2 || lotId === 3) return 20000;
-    return Math.round(fallbackRate * 1.3);
+    return Math.round((fallbackRate || 20000) * 1.3);
   }
 
   if (lotId === 1) return 20000;
   if (lotId === 2 || lotId === 3) return 15000;
-  return fallbackRate;
+  return fallbackRate || 20000;
 }
 
 export function parkingFeeForHours(lotId: number, start: Date, hours: number, fallbackRate: number): number {
+  if (hours <= 0) return 0;
+  const wholeHours = Math.ceil(hours);
   let total = 0;
-  for (let hour = 0; hour < hours; hour++) {
+  for (let hour = 0; hour < wholeHours; hour++) {
     const at = new Date(start);
     at.setHours(at.getHours() + hour);
     total += parkingHourlyRate(lotId, at, fallbackRate);
