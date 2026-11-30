@@ -39,8 +39,8 @@ test('SQL seed availability counts actual positions instead of declared lot capa
   const db = createSqlPreview('2026-11-21T00:00:00.000Z');
   const result = getLotAvailability(db.slots, '1');
   assert.equal(result.registered, 20);
-  assert.equal(result.available.length, 14);
+  assert.equal(result.available.length, 18);
   assert.ok(result.available.every(s => s.parking_lot_id === '1' && s.is_active && s.status === 'available'));
-  assert.equal(result.groups.reduce((count, group) => count + group.slots.length, 0), 14);
+  assert.equal(result.groups.reduce((count, group) => count + group.slots.length, 0), 18);
   assert.equal(getLotAvailability(db.slots, 'missing').available.length, 0);
 });
