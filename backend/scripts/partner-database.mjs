@@ -41,6 +41,7 @@ try {
     const type = await client.query("SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE t.typname='payment_provider' AND n.nspname='public'");
     if (!type.rowCount) throw new Error('Missing payment_provider. Initialize an empty database first or apply the project schema migration.');
     await client.query("ALTER TYPE public.payment_provider ADD VALUE IF NOT EXISTS 'bank' BEFORE 'momo'");
+    await client.query("ALTER TYPE public.payment_provider ADD VALUE IF NOT EXISTS 'wallet' BEFORE 'momo'");
     console.log('Payment provider synchronized; no application rows were changed.');
   }
   const contract = JSON.parse(await readFile(path.join(root, 'partner-frontend/src/lib/database.generated.json'), 'utf8'));

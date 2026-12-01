@@ -20,10 +20,10 @@ const optionsSql = `
     )
   ORDER BY s.code LIMIT 10`;
 
-const loadReservation = (client: { query: (sql: string, args: unknown[]) => Promise<{ rows: any[] }> }, id: number, userId: number) =>
+const loadReservation = (client: { query: (sql: string, args: unknown[]) => Promise<{ rows: any[] }> }, id: number, userId: string | number) =>
   client.query(`SELECT r.id, r.user_id, r.parking_lot_id, r.slot_id, r.start_time, r.expected_end_time,
     r.status, r.arrival_expires_at, r.deposit_amount, s.code AS slot_code, s.slot_type, s.status AS slot_status
-    FROM reservations r JOIN slots s ON s.id=r.slot_id WHERE r.id=$1 AND r.user_id=$2 FOR UPDATE OF r`, [id, userId]);
+    FROM reservations r JOIN slots s ON s.id=r.slot_id WHERE r.id=$1 AND r.user_id=$2 FOR UPDATE OF r`, [id, Number(userId)]);
 
 const findOptions = (client: { query: (sql: string, args: unknown[]) => Promise<{ rows: any[] }> }, r: any) =>
   client.query(optionsSql, [r.parking_lot_id, r.slot_type, r.slot_id, r.start_time, r.expected_end_time]);

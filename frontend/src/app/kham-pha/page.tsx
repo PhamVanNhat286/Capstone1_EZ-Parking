@@ -1223,32 +1223,42 @@ function ExploreContent() {
                     </p>
 
                     {/* Interactive 8-Slot LED Matrix Replica */}
-                    <div className="mt-2.5 p-2 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-[9px] font-bold text-slate-400 mb-1.5 flex items-center justify-between">
-                        <span>SƠ ĐỒ TRỰC QUAN</span>
-                        <span className={isFull ? "text-rose-600" : "text-emerald-600"}>
-                          {isFull ? "HẾT CHỖ" : `${Math.min(availableCount, 8)}/8 TRỐNG`}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"].map((code, idx) => {
-                          const isOccupied = isFull || idx >= (availableCount % 8 === 0 && availableCount > 0 ? 8 : (availableCount % 8) + 1);
-                          return (
-                            <div
-                              key={code}
-                              className={clsx(
-                                "h-5 rounded-md border text-[9px] font-bold flex items-center justify-center",
-                                isOccupied
-                                  ? "border-rose-400 bg-rose-100 text-rose-700"
-                                  : "border-emerald-500 bg-emerald-100 text-emerald-700"
-                              )}
-                            >
-                              {code}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    {(() => {
+                      const activeSlotsTotal = availableCount + (lot.holding ?? 0) + (lot.occupied ?? 0);
+                      const previewGreenCount = isFull
+                        ? 0
+                        : activeSlotsTotal > 8
+                          ? Math.min(8, Math.max(1, Math.round((availableCount / activeSlotsTotal) * 8)))
+                          : Math.min(8, availableCount);
+                      return (
+                        <div className="mt-2.5 p-2 rounded-xl bg-slate-50 border border-slate-200">
+                          <div className="text-[9px] font-bold text-slate-400 mb-1.5 flex items-center justify-between">
+                            <span>SƠ ĐỒ TRỰC QUAN</span>
+                            <span className={isFull ? "text-rose-600" : "text-emerald-600"}>
+                              {isFull ? "HẾT CHỖ" : `${previewGreenCount}/8 TRỐNG`}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"].map((code, idx) => {
+                              const isOccupied = isFull || idx >= previewGreenCount;
+                              return (
+                                <div
+                                  key={code}
+                                  className={clsx(
+                                    "h-5 rounded-md border text-[9px] font-bold flex items-center justify-center",
+                                    isOccupied
+                                      ? "border-rose-400 bg-rose-100 text-rose-700"
+                                      : "border-emerald-500 bg-emerald-100 text-emerald-700"
+                                  )}
+                                >
+                                  {code}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <Link

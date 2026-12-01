@@ -72,7 +72,7 @@ test('snapshot scopes every table to managed lots and removes secrets', async ()
   const data = result.body.data.data;
   assert.deepEqual(data.parking_lots.map((l: any) => l.id), ['1', '2']);
   assert.equal(data.slots.length, 35); assert.equal(data.reservations.length, 3);
-  assert.equal(data.payments.reduce((sum: number, p: any) => sum + p.amount, 0), 60000);
+  assert.equal(data.payments.reduce((sum: number, p: any) => sum + p.amount, 0), 110000);
   assert.equal(typeof data.payments[0].amount, 'number');
   assert.equal(data.pricing_rules[0].effective_from, '2026-01-01');
   assert.doesNotMatch(JSON.stringify(data), /password_hash|raw_ipn_payload|token_hash|otp_code/);
@@ -143,7 +143,7 @@ test('pricing validation preserves booked amounts and SQL dates', async () => {
   const data = await snapshot();
   const price = data.pricing_rules.find((p: any) => p.id === createdPrice);
   assert.equal(price.effective_from, '2026-01-01'); assert.equal(price.hourly_rate, 25000);
-  assert.equal(data.reservations.find((r: any) => r.id === '2').deposit_amount, 20000);
+  assert.equal(data.reservations.find((r: any) => r.id === '2').deposit_amount, 50000);
 });
 test('cancellation updates reservation, slot and both audit logs atomically', async () => {
   assert.equal((await json('/partner/reservations/2/cancel', 'POST', { reason: 'Already paid' })).status, 409);

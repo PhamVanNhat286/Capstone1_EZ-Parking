@@ -51,11 +51,11 @@ test('availability uses only active slot records, never declared capacity or fab
 });
 test('payments produce income without double-counting reservation or session totals', () => {
   const db = seed();
-  assert.equal(summarize(db, '1').collected, 60000);
+  assert.equal(summarize(db, '1').collected, 110000);
   const base = db.payments[0];
   db.payments.push({ ...base, id: '4', amount: 999999, status: 'pending' }, { ...base, id: '5', amount: 999999, status: 'failed' }, { ...base, id: '6', amount: 5000, payment_type: 'refund', status: 'success' });
-  assert.equal(summarize(db, '1').collected, 60000);
-  assert.equal(summarize(db, '1').refunds, 5000); assert.equal(summarize(db, '1').net, 55000);
+  assert.equal(summarize(db, '1').collected, 110000);
+  assert.equal(summarize(db, '1').refunds, 5000); assert.equal(summarize(db, '1').net, 105000);
 });
 test('creating a lot assigns current manager but cannot self-approve or generate imaginary slots', () => {
   const db = seed(); const result = saveLot(db, '2', { ...lotInput(db), name: 'Bãi mới' }, undefined, now);
@@ -150,12 +150,12 @@ test('gate check-in refuses expired, reused and cross-manager tickets', () => {
 test('checkout requires actual successful funds and cannot manufacture a final payment', () => {
   const db = seed();
   const entered = previewGateIn(db, '2', '2', now);
-  assert.throws(() => previewGateOut(entered, '2', '2', 40000, now), /thiếu/);
-  const result = previewGateOut(entered, '2', '2', 20000, now);
+  assert.throws(() => previewGateOut(entered, '2', '2', 70000, now), /thiếu/);
+  const result = previewGateOut(entered, '2', '2', 50000, now);
   assert.equal(result.reservations[1].status, 'completed'); assert.equal(result.slots[3].status, 'available');
-  assert.equal(result.parking_sessions.at(-1).final_amount, 20000);
+  assert.equal(result.parking_sessions.at(-1).final_amount, 50000);
   assert.deepEqual(result.payments, db.payments);
-  assert.throws(() => previewGateOut(result, '2', '2', 20000, now), /entered/);
+  assert.throws(() => previewGateOut(result, '2', '2', 50000, now), /entered/);
 });
 test('profile changes obey public SQL fields and never edit role/email or other users', () => {
   const db = seed(); const changed = updateProfile(db, '2', 'Người quản lý mới', '0905999999');

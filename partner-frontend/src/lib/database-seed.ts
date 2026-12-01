@@ -7,7 +7,7 @@ export function createSqlPreview(now = new Date().toISOString()): PartnerData {
   const base = Date.parse(now);
   const stamp = { created_at: now, updated_at: now };
   const defaults: Record<string, Record<string, unknown>> = {
-    users: { ...stamp, phone: null, avatar_url: null },
+    users: { ...stamp, phone: null, avatar_url: null, wallet_balance: 0 },
     vehicles: { ...stamp, vehicle_name: null, is_default: false },
     parking_lots: { ...stamp, latitude: null, longitude: null, description: null, open_time: null, close_time: null, approved_by: null, approved_at: null },
     parking_lot_vehicle_types: {}, parking_lot_managers: { assigned_at: now },

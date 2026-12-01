@@ -1,6 +1,6 @@
 // Application contract: database/schema.sql on develop. IDs are BIGINT strings.
 export const vehicleTypes = ['Sedan', 'SUV', 'EV'] as const;
-export const paymentProviders = ['vnpay', 'bank', 'momo', 'card'] as const;
+export const paymentProviders = ['vnpay', 'bank', 'wallet', 'momo', 'card'] as const;
 export const lotStatuses = ['pending', 'active', 'inactive', 'rejected'] as const;
 export const slotStatuses = ['available', 'holding', 'occupied', 'unavailable'] as const;
 export const slotTypes = ['standard', 'ev_charging', 'large', 'disabled'] as const;
@@ -12,7 +12,7 @@ export type SlotStatus = typeof slotStatuses[number];
 export type SlotType = typeof slotTypes[number];
 export type ReservationStatus = typeof reservationStatuses[number];
 type Timestamps = { created_at: string; updated_at: string };
-export type User = Timestamps & { id: Id; full_name: string; email: string; phone: string | null; role: 'customer' | 'manager' | 'admin'; status: 'active' | 'inactive' | 'banned'; avatar_url: string | null };
+export type User = Timestamps & { id: Id; full_name: string; email: string; phone: string | null; role: 'customer' | 'manager' | 'admin'; status: 'active' | 'inactive' | 'banned'; avatar_url: string | null; wallet_balance?: number };
 export type Vehicle = Timestamps & { id: Id; user_id: Id; license_plate: string; vehicle_name: string | null; vehicle_type: VehicleType; is_default: boolean };
 export type ParkingLot = Timestamps & { id: Id; name: string; address: string; latitude: number | null; longitude: number | null; description: string | null; open_time: string | null; close_time: string | null; capacity: number; status: LotStatus; approved_by: Id | null; approved_at: string | null };
 export type LotVehicleType = { id: Id; parking_lot_id: Id; vehicle_type: VehicleType };
@@ -27,7 +27,7 @@ export type AuditLog = { id: Id; user_id: Id | null; parking_lot_id: Id | null; 
 export type ManagerAction = 'lot_created' | 'lot_updated' | 'slot_updated' | 'pricing_updated' | 'reservation_cancelled' | 'report_viewed';
 export type ManagerHistory = { id: Id; manager_id: Id; parking_lot_id: Id; action_type: ManagerAction; old_value: unknown; new_value: unknown; note: string | null; created_at: string };
 export type PartnerData = { users: User[]; vehicles: Vehicle[]; parking_lots: ParkingLot[]; parking_lot_vehicle_types: LotVehicleType[]; parking_lot_managers: LotManager[]; slots: Slot[]; pricing_rules: PricingRule[]; reservations: Reservation[]; payments: Payment[]; qr_tickets: QrTicket[]; parking_sessions: ParkingSession[]; audit_logs: AuditLog[]; manager_history: ManagerHistory[] };
-export const labels: Record<string, string> = { pending: 'Chờ duyệt', active: 'Hoạt động', inactive: 'Tạm ngưng', rejected: 'Từ chối', available: 'Trống', holding: 'Giữ chỗ, chưa cọc', occupied: 'Có xe đỗ', unavailable: 'Không khả dụng', standard: 'Sedan', ev_charging: 'EV', large: 'SUV', disabled: 'Ưu tiên', paid: 'Đã cọc, chờ đến', entered: 'Đã vào bãi', completed: 'Hoàn thành', cancelled: 'Đã hủy', forfeited: 'Mất cọc / hết hạn', refunded: 'Đã hoàn tiền', success: 'Thành công', failed: 'Thất bại', deposit: 'Tiền cọc', final: 'Thanh toán cuối', refund: 'Hoàn tiền', used: 'Đã sử dụng', expired: 'Hết hạn', abandoned: 'Chưa kết thúc đúng cách', customer: 'Khách hàng', manager: 'Quản lý', admin: 'Quản trị viên', lot_created: 'Đăng ký bãi', lot_updated: 'Cập nhật bãi', slot_updated: 'Cập nhật ô', pricing_updated: 'Cập nhật giá', reservation_cancelled: 'Hủy giữ chỗ', report_viewed: 'Xem báo cáo' };
+export const labels: Record<string, string> = { pending: 'Chờ duyệt', active: 'Hoạt động', inactive: 'Tạm ngưng', rejected: 'Từ chối', available: 'Trống', holding: 'Giữ chỗ, chưa cọc', occupied: 'Có xe đỗ', unavailable: 'Không khả dụng', standard: 'Sedan', ev_charging: 'EV', large: 'SUV', disabled: 'Ưu tiên', paid: 'Đã cọc, chờ đến', entered: 'Đã vào bãi', completed: 'Hoàn thành', cancelled: 'Đã hủy', forfeited: 'Mất cọc / hết hạn', refunded: 'Đã hoàn tiền', success: 'Thành công', failed: 'Thất bại', deposit: 'Tiền cọc', final: 'Thanh toán cuối', refund: 'Hoàn tiền', wallet: 'Ví EZ-Space', used: 'Đã sử dụng', expired: 'Hết hạn', abandoned: 'Chưa kết thúc đúng cách', customer: 'Khách hàng', manager: 'Quản lý', admin: 'Quản trị viên', lot_created: 'Đăng ký bãi', lot_updated: 'Cập nhật bãi', slot_updated: 'Cập nhật ô', pricing_updated: 'Cập nhật giá', reservation_cancelled: 'Hủy giữ chỗ', report_viewed: 'Xem báo cáo' };
 const actionNames: Record<string, string> = {
   HOLD_SPOT: 'Giữ chỗ', AUTO_CANCEL_HOLD_EXPIRED: 'Tự hủy giữ chỗ quá hạn', AUTO_FORFEIT_ARRIVAL_EXPIRED: 'Mất cọc do quá hạn đến bãi',
   CHECK_IN: 'Xác nhận vào bãi', CHECK_OUT: 'Xác nhận ra bãi', PROFILE_UPDATED: 'Cập nhật hồ sơ', APPROVE_LOT: 'Duyệt bãi',
