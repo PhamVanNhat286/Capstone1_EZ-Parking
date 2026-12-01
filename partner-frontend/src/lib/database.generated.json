@@ -1,7 +1,7 @@
 {
   "source": "database/schema.sql + database/seed.sql",
   "schema_sha256": "d195bc88a42697905425e9090bfbaa36cde2834d8b15085cdac5adc045f47a5d",
-  "seed_sha256": "abc6711830404d5d14bf18b0a0ca3dd5a872aacea40243cba5085bfce1c561bb",
+  "seed_sha256": "c605dd7842fa592dc94d315aac0e8a3766ea1cf25f19c077a5845d89db880dfc",
   "enums": {
     "user_role": [
       "customer",
@@ -473,7 +473,7 @@
         "row_index": 0,
         "col_index": 3,
         "slot_type": "large",
-        "status": "occupied",
+        "status": "holding",
         "is_active": true,
         "id": 4
       },
@@ -513,7 +513,7 @@
         "row_index": 1,
         "col_index": 2,
         "slot_type": "standard",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 8
       },
@@ -533,7 +533,7 @@
         "row_index": 1,
         "col_index": 4,
         "slot_type": "ev_charging",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 10
       },
@@ -573,7 +573,7 @@
         "row_index": 2,
         "col_index": 3,
         "slot_type": "standard",
-        "status": "holding",
+        "status": "available",
         "is_active": true,
         "id": 14
       },
@@ -623,7 +623,7 @@
         "row_index": 3,
         "col_index": 3,
         "slot_type": "large",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 19
       },
@@ -733,7 +733,7 @@
         "row_index": 1,
         "col_index": 4,
         "slot_type": "standard",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 30
       },
@@ -743,7 +743,7 @@
         "row_index": 2,
         "col_index": 0,
         "slot_type": "standard",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 31
       },
@@ -753,7 +753,7 @@
         "row_index": 2,
         "col_index": 1,
         "slot_type": "large",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 32
       },
@@ -763,7 +763,7 @@
         "row_index": 2,
         "col_index": 2,
         "slot_type": "standard",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 33
       },
@@ -773,7 +773,7 @@
         "row_index": 2,
         "col_index": 3,
         "slot_type": "standard",
-        "status": "holding",
+        "status": "available",
         "is_active": true,
         "id": 34
       },
@@ -783,7 +783,7 @@
         "row_index": 2,
         "col_index": 4,
         "slot_type": "large",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 35
       },
@@ -883,7 +883,7 @@
         "row_index": 1,
         "col_index": 4,
         "slot_type": "standard",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 45
       },
@@ -933,7 +933,7 @@
         "row_index": 2,
         "col_index": 4,
         "slot_type": "large",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 50
       },
@@ -973,7 +973,7 @@
         "row_index": 3,
         "col_index": 3,
         "slot_type": "ev_charging",
-        "status": "occupied",
+        "status": "available",
         "is_active": true,
         "id": 54
       },
@@ -983,7 +983,7 @@
         "row_index": 3,
         "col_index": 4,
         "slot_type": "standard",
-        "status": "holding",
+        "status": "available",
         "is_active": true,
         "id": 55
       }
@@ -1210,7 +1210,7 @@
         "action": "UPDATE_SLOT",
         "entity_type": "slots",
         "entity_id": 4,
-        "note": "Quan ly danh dau o A-04 thanh occupied",
+        "note": "Quan ly giu o A-04 cho don da coc",
         "id": 2
       }
     ],

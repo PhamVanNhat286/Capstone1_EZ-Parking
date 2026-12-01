@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 import { Building2, CalendarDays, Car, ChevronRight, Download, Grid2X2, History, Info, LayoutDashboard, LogOut, MapPin, Menu, Pencil, Plus, QrCode, RefreshCw, Search, Settings, ShieldCheck, Wallet, X } from 'lucide-react';
-import { actionLabel, consistencyWarnings, csv, dateTime, entityLabel, labels, lotStatuses, managedLots, money, newestFirst, reservationStatuses, slotStatuses, summarize, type ParkingLot, type PartnerData, type Reservation } from '@/lib/database-model';
+import { actionLabel, consistencyWarnings, csv, dateTime, entityLabel, labels, lotStatuses, managedLots, money, newestFirst, reservationStatuses, slotStatuses, summarize, type ParkingLot, type PartnerData, type Reservation, type Slot } from '@/lib/database-model';
 import { revenueTotals } from '@/lib/revenue-report';
 import { useSqlWorkspace } from './SqlWorkspace';
 import SqlKiosk from './SqlKiosk';
@@ -59,6 +59,8 @@ export default function SqlPortal({ view }: { view: View }) {
   const [error, setError] = useState('');
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [slotToDelete, setSlotToDelete] = useState<Slot | null>(null);
+  const [slotDeleteError, setSlotDeleteError] = useState('');
   const user = db.users.find(u => u.id === managerId)!;
   const lots = managedLots(db, managerId);
   const lot = lots.find(l => l.id === selectedId);
@@ -77,6 +79,21 @@ export default function SqlPortal({ view }: { view: View }) {
   };
   function ReservationsTable({ rows }: { rows: Reservation[] }) { return <Table name="Đặt chỗ" headers={['Mã', 'Khách hàng', 'Xe', 'Ô đỗ', 'Thời gian dự kiến', 'Trạng thái', 'Cọc yêu cầu', 'Thao tác']} rows={rows.map(showReservation)} />; }
   const detailRow = detail ? db[detail.table].find(row => row.id === detail.id) : null;
+  const inspectedSlot = detail?.table === 'slots' ? detailRow as Slot | undefined : undefined;
+  const bookedSlotIds = new Set(stats.reservations.map(r => r.slot_id));
+  const activeSlotIds = new Set(stats.reservations.filter(r => ['holding', 'paid', 'entered'].includes(r.status)).map(r => r.slot_id));
+  const slotInUse = (slot: Slot) => ['holding', 'occupied'].includes(slot.status) || activeSlotIds.has(slot.id);
+  const deleteBlock = (slot: Slot) => {
+    if (slotInUse(slot)) return 'Ô đang giữ chỗ hoặc có xe đỗ.';
+    if (bookedSlotIds.has(slot.id)) return 'Ô đã có lịch sử đặt chỗ. Bạn có thể ngừng khai thác ô này trong phần Chỉnh sửa.';
+    return '';
+  };
+  const inspectedDeleteBlock = inspectedSlot ? deleteBlock(inspectedSlot) : '';
+  const prepareSlotDelete = (slot: Slot) => {
+    setDetail(null);
+    setSlotDeleteError('');
+    setSlotToDelete(slot);
+  };
   const filteredReservations = newestFirst(stats.reservations).filter(r => {
     const vehicle = db.vehicles.find(v => v.id === r.vehicle_id), customer = db.users.find(u => u.id === r.user_id);
     return (filter === 'all' || filter === r.status) && matches(query, [r.id, customer?.full_name, vehicle?.license_plate, db.slots.find(s => s.id === r.slot_id)?.code]);
@@ -109,9 +126,23 @@ export default function SqlPortal({ view }: { view: View }) {
         {view === 'layout' && <>
           <div className={styles.cards}><Card label="Tổng số chỗ đỗ" value={lot?.capacity ?? 0} detail="Theo thông tin bãi đã khai báo" /><Card label="Ô đã khai báo" value={stats.registered} detail="Mỗi ô có ID, mã và tọa độ riêng" /><Card label="Ô đang khai thác" value={stats.active} detail="Ô đang mở cho khách đặt" /><Card label="Ô trống" value={stats.available} detail="Chỉ tính ô đang khai thác" /></div>
           <section className={styles.panel}><div className={styles.panelHead}><div><h2>Sơ đồ hàng / cột</h2><small>Tọa độ gốc bắt đầu từ 0; không chia tầng hoặc đặt cổng trong dữ liệu này</small></div></div><div className={styles.gridCanvas}><div className={styles.grid} style={{ gridTemplateColumns: `repeat(${Math.max(1, ...db.slots.filter(s => s.parking_lot_id === selectedId).map(s => s.col_index + 1))},88px)` }}>{db.slots.filter(s => s.parking_lot_id === selectedId).map(s => <button key={s.id} className={styles.slot} data-state={s.is_active ? s.status : 'unavailable'} style={{ gridRow: s.row_index + 1, gridColumn: s.col_index + 1 }} aria-label={`Ô ${s.code}: ${labels[s.status]}, hàng ${s.row_index}, cột ${s.col_index}`} onClick={() => inspect('slots', s.id)}><b>{s.code}</b><Car size={17} /><small>{labels[s.slot_type]}</small></button>)}</div>{!stats.registered && <Empty>Chưa có ô đỗ. Thêm ô để khai báo mã và tọa độ.</Empty>}</div><div className={styles.legend}>{slotStatuses.map(s => <Badge value={s} key={s} />)}</div></section>
-          <section className={styles.panel}><h2>Danh sách ô đỗ</h2>{search('Tìm mã ô hoặc loại ô…')}<Table name="Ô đỗ" headers={['Mã ô', 'Hàng', 'Cột', 'Loại ô', 'Trạng thái', 'Khai thác', 'Thao tác']} rows={db.slots.filter(s => s.parking_lot_id === selectedId && matches(query, [s.code, labels[s.slot_type]])).map(s => ({ id: s.id, cells: [<b>{s.code}</b>, s.row_index, s.col_index, labels[s.slot_type], <Badge value={s.status} />, s.is_active ? 'Có' : 'Không', <button onClick={() => setEditor({ kind: 'slot', id: s.id })} disabled={['holding', 'occupied'].includes(s.status) || db.reservations.some(r => r.slot_id === s.id && ['holding', 'paid', 'entered'].includes(r.status))}>Chỉnh sửa</button>] }))} /></section>
+          <section className={styles.panel}>
+            <h2>Danh sách ô đỗ</h2>
+            {search('Tìm mã ô hoặc loại ô…')}
+            <Table name="Ô đỗ" headers={['Mã ô', 'Hàng', 'Cột', 'Loại ô', 'Trạng thái', 'Khai thác', 'Thao tác']} rows={db.slots
+              .filter(s => s.parking_lot_id === selectedId && matches(query, [s.code, labels[s.slot_type]]))
+              .map(s => {
+                const blocked = deleteBlock(s);
+                return { id: s.id, cells: [<b>{s.code}</b>, s.row_index, s.col_index, labels[s.slot_type], <Badge value={s.status} />, s.is_active ? 'Có' : 'Không',
+                  <div className={styles.slotActions}>
+                    <button onClick={() => setEditor({ kind: 'slot', id: s.id })} disabled={slotInUse(s)}>Chỉnh sửa</button>
+                    <button className={styles.slotDelete} onClick={() => prepareSlotDelete(s)} disabled={busy || !!blocked} aria-label={'Xóa ô ' + s.code} title={blocked || undefined}>Xóa ô</button>
+                  </div>,
+                ] };
+              })} />
+          </section>
         </>}
-        {view === 'pricing' && <section className={styles.panel}><div className={styles.panelHead}><div><h2>Giá theo bãi</h2><small>Giá áp dụng chung cho bãi. Ứng dụng khách đọc trực tiếp bảng giá này nên thay đổi có hiệu lực ngay cho đặt chỗ mới.</small></div></div><Table name="Quy tắc giá" headers={['Quy tắc', 'Khung giờ', 'Giá / giờ', 'Phụ thu', 'Hiệu lực', 'Thao tác']} rows={db.pricing_rules.filter(p => p.parking_lot_id === selectedId).map(p => ({ id: p.id, cells: [<><b>{p.name ?? 'Không đặt tên'}</b><small>#{p.id}</small></>, `${p.start_time ?? '—'} → ${p.end_time ?? '—'}`, money(p.hourly_rate), money(p.surcharge), `${p.effective_from ?? 'Không giới hạn'} → ${p.effective_to ?? 'Không giới hạn'}`, <button onClick={() => setEditor({ kind: 'pricing', id: p.id })}>Chỉnh sửa</button>] }))} /><div className={styles.notice}><Info size={16} /><span>Các quy tắc là cấu hình giá. Số tiền của đặt chỗ đã tạo vẫn lấy từ giá chốt và tiền cọc trên đặt chỗ; sửa bảng giá không viết lại giao dịch cũ.</span></div></section>}
+        {view === 'pricing' && <section className={styles.panel}><div className={styles.panelHead}><div><h2>Giá theo bãi</h2><small>Giá áp dụng chung cho bãi. Ứng dụng khách đọc trực tiếp bảng giá này nên thay đổi có hiệu lực ngay cho đặt chỗ mới.</small></div></div><Table name="Quy tắc giá" headers={['Quy tắc', 'Khung giờ', 'Giá / giờ', 'Phụ thu', 'Hiệu lực', 'Thao tác']} rows={db.pricing_rules.filter(p => p.parking_lot_id === selectedId).map(p => ({ id: p.id, cells: [<><b>{p.name ?? 'Không đặt tên'}</b><small>#{p.id}</small></>, `${p.start_time ?? '—'} → ${p.end_time ?? '—'}`, money(p.hourly_rate), money(p.surcharge), `${p.effective_from ?? 'Không giới hạn'} → ${p.effective_to ?? 'Không giới hạn'}`, <button onClick={() => setEditor({ kind: 'pricing', id: p.id })}>Chỉnh sửa</button>] }))} /></section>}
         {view === 'sessions' && <>
           <div className={styles.toolbar}><button className={tab === 'reservations' ? styles.primary : styles.secondary} onClick={() => { setTab('reservations'); setFilter('all'); }}>Đặt chỗ ({stats.reservations.length})</button><button className={tab === 'parking_sessions' ? styles.primary : styles.secondary} onClick={() => { setTab('parking_sessions'); setFilter('all'); }}>Phiên đỗ ({stats.sessions.length})</button></div>
           <section className={styles.panel}>{tab === 'reservations' ? <>{search('Tìm mã đặt chỗ, tên khách, biển số hoặc mã ô…')}<ReservationsTable rows={filteredReservations} /></> : <Table name="Phiên đỗ" headers={['Phiên / đặt chỗ', 'Check-in thực tế', 'Check-out thực tế', 'Nhân viên vào / ra', 'Tổng tiền', 'Trạng thái']} rows={newestFirst(stats.sessions).map(s => ({ id: s.id, cells: [<button onClick={() => inspect('parking_sessions', s.id)}>Phiên #{s.id} · Đơn #{s.reservation_id}</button>, dateTime(s.check_in_at), dateTime(s.check_out_at), `${db.users.find(u => u.id === s.checked_in_by)?.full_name ?? '—'} / ${db.users.find(u => u.id === s.checked_out_by)?.full_name ?? '—'}`, s.final_amount === null ? 'Chưa quyết toán' : money(s.final_amount), <Badge value={s.status} />] }))} />}</section>
@@ -132,7 +163,32 @@ export default function SqlPortal({ view }: { view: View }) {
       </main>
     </div>
     <PartnerDialog title={editor ? editor.kind === 'lot' ? editor.id ? 'Chỉnh sửa bãi đỗ' : 'Đăng ký bãi đỗ' : editor.kind === 'slot' ? 'Cấu hình ô đỗ' : editor.kind === 'pricing' ? 'Quy tắc giá' : 'Thông tin tài khoản' : ''} open={!!editor} onClose={() => setEditor(null)}>{editor && <SqlForm key={`${editor.kind}-${editor.id ?? 'new'}`} editor={editor} onClose={() => setEditor(null)} />}</PartnerDialog>
-    <PartnerDialog title={detail?.table === 'parking_lots' ? 'Vị trí còn trống trong bãi' : detail ? `Chi tiết ${tableNames[detail.table] ?? 'bản ghi'} #${detail.id}` : ''} open={!!detail} onClose={() => setDetail(null)} side={detail?.table !== 'parking_lots'}>{detailRow && (detail!.table === 'parking_lots' ? <SqlLotAvailability key={detail!.id} lot={detailRow as ParkingLot} db={db} /> : <DetailView table={detail!.table} row={detailRow} />)}</PartnerDialog>
+    <PartnerDialog title={detail?.table === 'parking_lots' ? 'Vị trí còn trống trong bãi' : detail ? ('Chi tiết ' + (tableNames[detail.table] ?? 'bản ghi') + ' #' + detail.id) : ''} open={!!detail} onClose={() => setDetail(null)} side={detail?.table !== 'parking_lots'}>
+      {detail && detailRow && (detail.table === 'parking_lots' ? <SqlLotAvailability key={detail.id} lot={detailRow as ParkingLot} db={db} /> : <DetailView table={detail.table} row={detailRow} />)}
+      {inspectedSlot && <div className={styles.actions}>
+        {inspectedDeleteBlock && <p className={styles.note}>{inspectedDeleteBlock}</p>}
+        <button type="button" className={styles.danger} disabled={busy || !!inspectedDeleteBlock} onClick={() => prepareSlotDelete(inspectedSlot)}>Xóa ô</button>
+      </div>}
+    </PartnerDialog>
+    <PartnerDialog title={slotToDelete ? 'Xóa ô ' + slotToDelete.code : 'Xóa ô đỗ'} open={!!slotToDelete} onClose={() => setSlotToDelete(null)}>
+      {slotToDelete && <form className={styles.form} onSubmit={async e => {
+        e.preventDefault();
+        setSlotDeleteError('');
+        try {
+          await mutate('/slots/' + slotToDelete.id, { parking_lot_id: slotToDelete.parking_lot_id, expected_updated_at: slotToDelete.updated_at }, 'DELETE');
+          setSlotToDelete(null);
+        } catch (cause) {
+          setSlotDeleteError(cause instanceof Error ? cause.message : 'Không thể xóa ô đỗ.');
+        }
+      }}>
+        <p>Bạn muốn xóa ô <strong>{slotToDelete.code}</strong> tại {lots.find(l => l.id === slotToDelete.parking_lot_id)?.name}? Thao tác này không thể hoàn tác.</p>
+        {slotDeleteError && <p className={styles.error} role="alert">{slotDeleteError}</p>}
+        <div className={styles.actions}>
+          <button type="button" className={styles.secondary} disabled={busy} onClick={() => setSlotToDelete(null)} autoFocus>Hủy</button>
+          <button type="submit" className={styles.danger} disabled={busy}>{busy ? 'Đang xóa…' : 'Xác nhận xóa'}</button>
+        </div>
+      </form>}
+    </PartnerDialog>
     <PartnerDialog title={`Hủy giữ chỗ #${cancelId ?? ''}`} open={!!cancelId} onClose={() => { setCancelId(null); setError(''); }}><form className={styles.form} onSubmit={async e => { e.preventDefault(); try { await mutate(`/reservations/${cancelId}/cancel`, { reason }); setCancelId(null); setError(''); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không thể hủy.'); } }}><p className={styles.note}>Chỉ áp dụng cho đặt chỗ đang giữ, chưa cọc. Không tự hoàn tiền hoặc sửa giao dịch thanh toán.</p><Field label="Lý do hủy"><textarea required maxLength={255} value={reason} onChange={e => setReason(e.target.value)} /></Field>{error && <p className={styles.error} role="alert">{error}</p>}<button className={styles.danger} type="submit" disabled={busy}>{busy ? 'Đang hủy…' : 'Xác nhận hủy giữ chỗ'}</button></form></PartnerDialog>
   </div>;
 }

@@ -51,8 +51,17 @@ export default function SqlWorkspace({ children }: { children: ReactNode }) {
   }, [signOut]);
 
   useEffect(() => {
+    const url = new URL(window.location.href);
+    const ssoToken = url.searchParams.get('token');
+    if (ssoToken !== null) {
+      url.searchParams.delete('token');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      if (ssoToken) sessionStorage.setItem(storageKey, ssoToken);
+    }
     const saved = sessionStorage.getItem(storageKey);
-    tokenRef.current = saved; setToken(saved); setReady(true);
+    tokenRef.current = saved;
+    setToken(saved);
+    setReady(true);
   }, []);
   useEffect(() => {
     if (!token) return;

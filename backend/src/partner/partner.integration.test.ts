@@ -101,6 +101,41 @@ test('slot writes persist, reject duplicates, protect bookings and detect stale 
   assert.equal((await json(`/partner/slots/${held.id}`, 'PUT', { ...held, expected_updated_at: held.updated_at })).status, 409);
   assert.equal((await pool.query('SELECT code FROM slots WHERE id=$1', [createdSlot])).rows[0].code, 'TEST-02');
 });
+test('deleting an unused slot releases its code and position while preserving bookings and audit history', async () => {
+  const fixture = { parking_lot_id: createdLot, code: 'DELETE-01', row_index: 1, col_index: 0, slot_type: 'standard', status: 'available', is_active: true };
+  const created = await json('/partner/slots', 'POST', fixture);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const slotId = created.body.data.id;
+  const path = '/partner/slots/' + slotId;
+  const data = await snapshot();
+  const slot = data.slots.find((s: any) => s.id === slotId);
+  const input = { parking_lot_id: createdLot, expected_updated_at: slot.updated_at };
+  assert.equal((await json(path, 'DELETE', input, customerToken)).status, 403);
+  assert.equal((await json(path, 'DELETE', { parking_lot_id: createdLot })).status, 400);
+  assert.equal((await json(path, 'DELETE', { ...input, expected_updated_at: '2000-01-01T00:00:00Z' })).status, 409);
+  const foreign = (await pool.query("SELECT id,updated_at FROM slots WHERE parking_lot_id=3 AND code='SB-01'")).rows[0];
+  assert.equal((await json('/partner/slots/' + foreign.id, 'DELETE', { parking_lot_id: '3', expected_updated_at: foreign.updated_at })).status, 403);
+  assert.equal((await json('/partner/slots/' + foreign.id, 'DELETE', input)).status, 404);
+
+  for (const code of ['A-01', 'A-03', 'A-04']) {
+    const protectedSlot = data.slots.find((s: any) => s.parking_lot_id === '1' && s.code === code);
+    const result = await json('/partner/slots/' + protectedSlot.id, 'DELETE', { parking_lot_id: '1', expected_updated_at: protectedSlot.updated_at });
+    assert.equal(result.status, 409);
+  }
+
+  const deleted = await json(path, 'DELETE', input);
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+  const after = await snapshot();
+  assert.ok(!after.slots.some((s: any) => s.id === slotId));
+  assert.deepEqual(after.reservations, data.reservations);
+  const event = after.audit_logs.find((a: any) => a.action === 'slot_deleted' && a.entity_id === slotId);
+  assert.equal(event.old_value.code, fixture.code);
+  assert.equal(event.new_value, null);
+  assert.equal((await json(path, 'DELETE', input)).status, 404);
+  const replacement = await json('/partner/slots', 'POST', fixture);
+  assert.equal(replacement.status, 200, JSON.stringify(replacement.body));
+  assert.notEqual(replacement.body.data.id, slotId);
+});
 test('pricing validation preserves booked amounts and SQL dates', async () => {
   const input = { parking_lot_id: createdLot, name: 'Test price', start_time: '22:00', end_time: '06:00', hourly_rate: 25000, surcharge: 5000, effective_from: '2026-01-01', effective_to: '2026-12-31' };
   assert.equal((await json('/partner/pricing', 'POST', { ...input, effective_to: '2025-01-01' })).status, 400);
@@ -149,6 +184,51 @@ test('expiration worker retains slots for paid bookings whose arrival deadline h
   await executeCleanup();
   const result = await pool.query('SELECT s.status FROM slots s JOIN reservations r ON r.slot_id=s.id WHERE r.id=2');
   assert.equal(result.rows[0].status, 'holding');
+});
+test('Gate Kiosk confirms entry and exit for paid bookings with or without a stored QR ticket', async () => {
+  for (const withQr of [false, true]) {
+    const slot = (await pool.query(
+      "INSERT INTO slots(parking_lot_id,code,row_index,col_index,slot_type,status) VALUES(2,$1,8,$2,'large','holding') RETURNING id",
+      [withQr ? 'KIOSK-QR' : 'KIOSK-CODE', Number(withQr)],
+    )).rows[0];
+    const booking = (await pool.query(
+      "INSERT INTO reservations(user_id,parking_lot_id,slot_id,vehicle_id,start_time,expected_end_time,status,hold_expires_at,arrival_expires_at,hourly_rate,deposit_amount) VALUES(3,2,$1,1,NOW(),NOW()+INTERVAL '2 hours','paid',NOW(),NOW()+INTERVAL '20 minutes',15000,50000) RETURNING id",
+      [slot.id],
+    )).rows[0];
+    await pool.query("INSERT INTO payments(reservation_id,provider,payment_type,amount,status,paid_at) VALUES($1,'bank','deposit',50000,'success',NOW())", [booking.id]);
+    if (withQr) {
+      await pool.query("INSERT INTO qr_tickets(reservation_id,token_hash,expires_at) VALUES($1,'partner-kiosk-test',NOW()+INTERVAL '20 minutes')", [booking.id]);
+    }
+
+    const code = withQr ? 'EZPARKING-DEMO-TICKET|ID=' + booking.id + '|LOT=2' : 'EZ-' + booking.id;
+    const lookup = await json('/partner/kiosk/lookup', 'POST', { code, parking_lot_id: '2' });
+    assert.equal(lookup.status, 200, JSON.stringify(lookup.body));
+    assert.equal(lookup.body.data.allowed_action, 'check_in');
+    const input = { code: lookup.body.data.reservation_id, parking_lot_id: '2' };
+
+    const entry = await json('/partner/kiosk/check-in', 'POST', input);
+    assert.equal(entry.status, 200, JSON.stringify(entry.body));
+    assert.equal(entry.body.data.status, 'entered');
+    assert.equal(entry.body.data.session_status, 'active');
+    assert.equal(entry.body.data.qr_status, withQr ? 'used' : null);
+    assert.equal((await snapshot()).slots.find((row: any) => row.id === slot.id).status, 'occupied');
+    assert.equal((await json('/partner/kiosk/check-in', 'POST', input)).status, 409);
+
+    const exit = await json('/partner/kiosk/check-out', 'POST', input);
+    assert.equal(exit.status, 200, JSON.stringify(exit.body));
+    assert.equal(exit.body.data.status, 'completed');
+    assert.equal(exit.body.data.session_status, 'completed');
+    assert.equal(exit.body.data.session_id, entry.body.data.session_id);
+    assert.equal((await json('/partner/kiosk/check-out', 'POST', input)).status, 409);
+
+    const data = await snapshot();
+    assert.equal(data.slots.find((row: any) => row.id === slot.id).status, 'available');
+    assert.equal(data.payments.filter((row: any) => row.reservation_id === booking.id).length, 1);
+    const events = data.audit_logs.filter((row: any) => row.entity_type === 'parking_sessions' && row.entity_id === entry.body.data.session_id);
+    assert.deepEqual(events.map((row: any) => [row.action, row.user_id, row.parking_lot_id]), [
+      ['CHECK_OUT', '2', '2'], ['CHECK_IN', '2', '2'],
+    ]);
+  }
 });
 test('manager status revocation is enforced even while a signed token remains valid', async () => {
   await pool.query("UPDATE users SET status='inactive' WHERE id=2");

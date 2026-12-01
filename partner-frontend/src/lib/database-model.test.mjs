@@ -43,9 +43,9 @@ test('seed NOW intervals resolve against one clock, including multi-interval exp
 });
 test('availability uses only active slot records, never declared capacity or fabricated reservations', () => {
   const db = seed(); const original = summarize(db, '1');
-  assert.equal(original.available, 14); assert.equal(original.holding, 2); assert.equal(original.occupied, 4);
+  assert.equal(original.available, 18); assert.equal(original.holding, 2); assert.equal(original.occupied, 0);
   db.slots[0].is_active = false;
-  assert.equal(summarize(db, '1').available, 13);
+  assert.equal(summarize(db, '1').available, 17);
   assert.equal(summarize(db, '1').unavailable, 1);
   assert.equal(summarize(db, '1').sessions.filter(s => s.status === 'active').length, 0);
 });
@@ -110,8 +110,17 @@ test('cancelling an unpaid hold releases only its slot, records audit and does n
   assert.throws(() => cancelHolding(db, '2', '2', 'Đã cọc'), /hoàn tiền/);
   assert.throws(() => cancelHolding(db, '2', '1', ''), /Lý do/);
 });
-test('seed conflicts are reported instead of being silently repaired or counted as parking sessions', () => {
-  const db = seed(); const warnings = consistencyWarnings(db, '1');
+test('SQL seed slot states agree with their reservations and open sessions', () => {
+  const db = seed();
+  for (const lot of db.parking_lots) assert.deepEqual(consistencyWarnings(db, lot.id), []);
+  const reservedSlotIds = db.reservations.filter(r => r.status === 'holding' || r.status === 'paid').map(r => r.slot_id);
+  assert.deepEqual(db.slots.filter(slot => slot.status === 'holding').map(slot => slot.id), reservedSlotIds);
+});
+test('inconsistent slots are reported without counting them as parking sessions', () => {
+  const db = seed();
+  db.slots.find(slot => slot.code === 'A-04').status = 'occupied';
+  db.slots.find(slot => slot.code === 'A-08').status = 'occupied';
+  const warnings = consistencyWarnings(db, '1');
   assert.match(warnings[0], /#2.*paid.*A-04.*occupied/);
   // Every occupied slot without an open parking session is reported, so the layout and "Phiên đang đỗ" can be reconciled.
   const occupiedWithoutSession = db.slots.filter(s => s.parking_lot_id === '1' && s.status === 'occupied');
@@ -122,7 +131,7 @@ test('seed conflicts are reported instead of being silently repaired or counted 
   assert.throws(() => previewGateIn(db, '2', '1', now), /paid/);
 });
 test('valid gate check-in updates reservation, slot, QR, session together and rejects replay', () => {
-  const db = seed(); db.slots[3].status = 'holding'; // Separate, internally consistent test scenario.
+  const db = seed();
   const entered = previewGateIn(db, '2', '2', now);
   assert.equal(entered.reservations[1].status, 'entered'); assert.equal(entered.slots[3].status, 'occupied');
   assert.equal(entered.qr_tickets[0].status, 'used'); assert.equal(entered.qr_tickets[0].used_at, now);
@@ -132,14 +141,14 @@ test('valid gate check-in updates reservation, slot, QR, session together and re
   assert.equal(db.reservations[1].status, 'paid');
 });
 test('gate check-in refuses expired, reused and cross-manager tickets', () => {
-  const db = seed(); db.slots[3].status = 'holding';
+  const db = seed();
   assert.throws(() => previewGateIn(db, '3', '2', now), /phân công/);
   assert.throws(() => previewGateIn(db, '2', '2', '2026-11-08T03:16:00Z'), /hết hạn/);
   db.qr_tickets[0].status = 'used';
   assert.throws(() => previewGateIn(db, '2', '2', now), /đã dùng/);
 });
 test('checkout requires actual successful funds and cannot manufacture a final payment', () => {
-  const db = seed(); db.slots[3].status = 'holding';
+  const db = seed();
   const entered = previewGateIn(db, '2', '2', now);
   assert.throws(() => previewGateOut(entered, '2', '2', 40000, now), /thiếu/);
   const result = previewGateOut(entered, '2', '2', 20000, now);
