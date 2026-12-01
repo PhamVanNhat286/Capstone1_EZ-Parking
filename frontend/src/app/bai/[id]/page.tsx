@@ -9,7 +9,7 @@ import {
   RefreshCw, Search, Sparkles, X, Zap,
 } from "lucide-react";
 import { getLotByIdApi, getLotSlotsApi, holdSpotApi } from "@/lib/api";
-import { lots } from "@/lib/mock/lots";
+import { findFallbackLot } from "@/lib/mock/lots";
 import { getMockSpots, type SpotView } from "@/lib/mock/spots";
 import { clsx } from "clsx";
 import { useStore, type Vehicle } from "@/store";
@@ -80,7 +80,7 @@ export default function ParkingMapPage() {
   const router = useRouter();
   const params = useParams();
   const lotId = String(params?.id || "hai-chau-a");
-  const fallbackLot = lots.find((x) => x.id === lotId) || lots[0];
+  const fallbackLot = findFallbackLot(lotId);
   const vehicles = useStore((s) => s.vehicles);
   const booking = useStore((s) => s.activeBooking);
   const user = useStore((s) => s.user);

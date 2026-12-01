@@ -74,12 +74,16 @@ export default function PaymentMethodsPage() {
             createdAt: new Date(item.created_at).getTime(),
           }));
           setSavedPaymentAccounts(mapped);
+          if (mapped.some((item) => item.type !== "momo")) {
+            setIsFormOpen(false);
+          }
         }
       });
     }
   }, [user?.token, setSavedPaymentAccounts]);
 
   // Form State
+  const [isFormOpen, setIsFormOpen] = useState<boolean>(visiblePaymentAccounts.length === 0);
   const [selectedType, setSelectedType] = useState<PaymentType>("banking");
   const [accountName, setAccountName] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
@@ -121,10 +125,13 @@ export default function PaymentMethodsPage() {
     if (item.bankName) setSelectedBank(item.bankName);
     setIsDefault(Boolean(item.isDefault));
     setErrors({});
+    setIsFormOpen(true);
 
     // Scroll smoothly to form
-    const el = document.getElementById("payment-form-section");
-    if (el) el.scrollIntoView({ behavior: "smooth" });
+    setTimeout(() => {
+      const el = document.getElementById("payment-form-section");
+      if (el) el.scrollIntoView({ behavior: "smooth" });
+    }, 60);
   };
 
   // Form Validation
@@ -228,6 +235,7 @@ export default function PaymentMethodsPage() {
           }
           addToast("Đã cập nhật thông tin thanh toán thành công!", "success");
           resetForm();
+          setIsFormOpen(false);
         } else {
           const res = await addBankAccountApi(user.token, {
             type: selectedType,
@@ -256,6 +264,7 @@ export default function PaymentMethodsPage() {
           addSavedPaymentAccount(newAccount);
           addToast("Đã liên kết phương thức thanh toán thành công!", "success");
           resetForm();
+          setIsFormOpen(false);
         }
       } else {
         // Fallback local / demo mode
@@ -270,6 +279,7 @@ export default function PaymentMethodsPage() {
           if (isDefault) setDefaultPaymentAccount(editingId);
           addToast("Đã cập nhật thông tin thanh toán thành công!", "success");
           resetForm();
+          setIsFormOpen(false);
         } else {
           const newAccount: SavedPaymentAccount = {
             id: "pay_" + Date.now().toString(),
@@ -283,6 +293,7 @@ export default function PaymentMethodsPage() {
           addSavedPaymentAccount(newAccount);
           addToast("Đã lưu phương thức thanh toán thành công!", "success");
           resetForm();
+          setIsFormOpen(false);
         }
       }
     } finally {
@@ -475,15 +486,39 @@ export default function PaymentMethodsPage() {
         </section>
 
         {/* SECTION: FORM CHỌN PHƯƠNG THỨC & NHẬP THÔNG TIN */}
+        {!isFormOpen ? (
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              setIsFormOpen(true);
+            }}
+            className="w-full py-3.5 px-4 rounded-2xl bg-white border-2 border-dashed border-blue-300 text-primary hover:bg-blue-50/70 hover:border-primary font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.99] transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Thêm ngân hàng</span>
+          </button>
+        ) : (
         <section
           id="payment-form-section"
           className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm space-y-4"
         >
-          <div className="border-b border-slate-100 pb-2.5">
+          <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between">
             <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
               <Plus className="w-4 h-4 text-primary" />
               <span>{editingId ? "Cập nhật phương thức thanh toán" : "Thêm phương thức thanh toán mới"}</span>
             </h2>
+            <button
+              type="button"
+              onClick={() => {
+                resetForm();
+                setIsFormOpen(false);
+              }}
+              aria-label="Thu gọn"
+              className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+            >
+              <X size={14} />
+            </button>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -504,7 +539,6 @@ export default function PaymentMethodsPage() {
                     VNP
                   </div>
                   <span className="font-extrabold text-xs text-slate-900">VNPay</span>
-                  <span className="text-[10px] text-slate-400 mt-0.5 leading-tight">Quét mã QR</span>
                 </button>
 
                 {/* Internet Banking */}
@@ -522,7 +556,6 @@ export default function PaymentMethodsPage() {
                     <Building2 size={16} />
                   </div>
                   <span className="font-extrabold text-xs text-slate-900">Banking</span>
-                  <span className="text-[10px] text-slate-400 mt-0.5 leading-tight">Tài khoản NH</span>
                 </button>
               </div>
             </div>
@@ -656,7 +689,10 @@ export default function PaymentMethodsPage() {
               {editingId && (
                 <button
                   type="button"
-                  onClick={resetForm}
+                  onClick={() => {
+                    resetForm();
+                    setIsFormOpen(false);
+                  }}
                   className="px-4 py-3 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 cursor-pointer"
                 >
                   Hủy
@@ -679,6 +715,7 @@ export default function PaymentMethodsPage() {
             </div>
           </form>
         </section>
+        )}
       </main>
 
       {/* CONFIRM DELETE MODAL */}

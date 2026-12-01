@@ -21,7 +21,7 @@ import {
 import { clsx } from "clsx";
 import { QRCodeSVG } from "qrcode.react";
 import { useStore, Booking } from "@/store";
-import { lots } from "@/lib/mock/lots";
+import { findFallbackLot } from "@/lib/mock/lots";
 import { getActiveReservationApi, releaseSpotApi } from "@/lib/api";
 
 const LOT_NAMES: Record<string, { name: string; address: string }> = {
@@ -324,7 +324,7 @@ function VeDangDoContent() {
                     </button>
                     <button
                       onClick={() => {
-                        const lot = lots.find((l) => String(l.id) === effectiveBooking.lotId) || lots[0];
+                        const lot = findFallbackLot(effectiveBooking.lotId);
                         const query = encodeURIComponent(`${lot.name}, ${lot.address}`);
                         window.open(`https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=driving`, "_blank");
                       }}

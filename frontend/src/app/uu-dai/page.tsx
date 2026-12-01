@@ -155,19 +155,18 @@ export default function PromotionsPage() {
     <div className="relative h-full min-h-full overflow-hidden bg-[#F1F5F9] flex flex-col font-sans text-slate-800 antialiased selection:bg-blue-100 selection:text-blue-700">
 
       {/* FIXED HEADER */}
-      <header className="shrink-0 z-30 px-4 py-3 bg-[#F1F5F9] border-b border-slate-200/70 flex items-center justify-between">
+      <header className="shrink-0 z-30 px-4 py-3 bg-white border-b border-slate-200/70 flex items-center justify-between">
         <div className="flex items-center space-x-2.5">
           <button
             onClick={() => router.back()}
-            className="w-9 h-9 rounded-xl bg-white border border-slate-200/80 shadow-xs hover:bg-slate-50 active:scale-95 transition flex items-center justify-center text-slate-700 cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200/80 shadow-xs hover:bg-slate-100 active:scale-95 transition flex items-center justify-center text-slate-700 cursor-pointer"
             aria-label="Quay lại"
           >
             <ArrowLeft size={18} />
           </button>
           <div>
-            <h1 className="text-base font-extrabold text-slate-900 tracking-tight flex items-center gap-1.5">
-              <span>Ưu đãi & Khuyến mãi</span>
-              <Sparkles size={16} className="text-amber-500 fill-amber-500" />
+            <h1 className="text-base font-extrabold text-slate-900 tracking-tight">
+              Ưu đãi & Khuyến mãi
             </h1>
             <p className="text-[10px] text-slate-500 font-medium">Kho voucher & mã giảm giá EZ-Space</p>
           </div>

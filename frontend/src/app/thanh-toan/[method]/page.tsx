@@ -5,7 +5,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowLeft, ArrowRight, Banknote, Check, CheckCircle2, ChevronDown, CircleHelp, Clock3, Copy, CreditCard, Download, ExternalLink, Info, LoaderCircle, MapPin, QrCode, RefreshCw, ShieldCheck, Smartphone, Ticket, Wallet, X, XCircle } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { getLotByIdApi, payDepositApi, releaseSpotApi } from "@/lib/api";
-import { lots } from "@/lib/mock/lots";
+import { findFallbackLot } from "@/lib/mock/lots";
 import { calculateDetailedFee } from "@/lib/pricing";
 import { useStore, type Booking } from "@/store";
 import { formatBookingTime } from "@/lib/booking-time";
@@ -18,11 +18,11 @@ const providerName = (m: Provider | string) => m === "wallet" ? "Ví EZ-Space" :
 const getProvider = (p: string | null): Provider => p === "wallet" || p === "momo" || p === "card" || p === "bank" ? p : "vnpay";
 
 function useBookingLot(lotId?: string) {
-  const fallback = lots.find((l) => l.id === lotId) || lots[0];
+  const fallback = findFallbackLot(lotId);
   const [info, setInfo] = useState({ name: fallback.name, address: fallback.address, price: fallback.price });
   useEffect(() => {
     if (!lotId) return;
-    const base = lots.find((l) => l.id === lotId) || lots[0];
+    const base = findFallbackLot(lotId);
     setInfo({ name: base.name, address: base.address, price: base.price });
     let cancelled = false;
     void getLotByIdApi(lotId).then((d) => {

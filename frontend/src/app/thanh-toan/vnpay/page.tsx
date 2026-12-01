@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, Clock3, CreditCard, LoaderCircle } from 'lucide-react';
 import { API_BASE_URL } from '@/lib/config';
 import { useStore } from '@/store';
-import { lots } from '@/lib/mock/lots';
+import { findFallbackLot } from '@/lib/mock/lots';
 import { getLotByIdApi } from '@/lib/api';
 import { formatBookingRange } from '@/lib/booking-time';
 import { calculateDetailedFee } from '@/lib/pricing';
@@ -22,7 +22,7 @@ export default function VNPayPage() {
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
 
-  const fallbackLot = lots.find((lot) => lot.id === booking?.lotId) || lots[0];
+  const fallbackLot = findFallbackLot(booking?.lotId);
   const [hourlyRate, setHourlyRate] = useState(fallbackLot.price);
   const [lotName, setLotName] = useState(fallbackLot.name);
 
@@ -48,7 +48,7 @@ export default function VNPayPage() {
   useEffect(() => {
     if (!booking?.lotId) return;
     let cancelled = false;
-    const base = lots.find((lot) => lot.id === booking.lotId) || lots[0];
+    const base = findFallbackLot(booking.lotId);
     setHourlyRate(base.price);
     setLotName(base.name);
     void getLotByIdApi(booking.lotId).then((lot) => {

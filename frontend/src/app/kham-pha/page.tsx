@@ -33,8 +33,8 @@ import {
   Heart,
 } from "lucide-react";
 import { clsx } from "clsx";
-import { lots, Lot } from "@/lib/mock/lots";
-import { getLotsApi } from "@/lib/api";
+import { lots, Lot, findFallbackLot } from "@/lib/mock/lots";
+import { getLotsApi, getReservationsApi } from "@/lib/api";
 import { useStore } from "@/store";
 import BottomSheet from "@/components/ui/BottomSheet";
 import { getCurrentLotRate } from "@/lib/pricing";
@@ -67,6 +67,7 @@ function ExploreContent() {
   const user = useStore((s) => s.user);
   const vehicles = useStore((s) => s.vehicles);
   const activeBooking = useStore((s) => s.activeBooking);
+  const history = useStore((s) => s.history);
   const addToast = useStore((s) => s.addToast);
   const cancelBooking = useStore((s) => s.cancelBooking);
   const favoriteLots = useStore((s) => s.favoriteLots || []);
@@ -89,29 +90,60 @@ function ExploreContent() {
   const [isLocating, setIsLocating] = useState(false);
 
   const requestGpsLocation = (force = false) => {
-    if (typeof window !== "undefined" && "geolocation" in navigator) {
+    if (typeof window === "undefined") return;
+    if (force) {
+      setIsGpsActive(true);
+      setCurrentArea("Vị trí hiện tại");
+      try {
+        sessionStorage.setItem("ez_gps_status", "active");
+        localStorage.setItem("ez_gps_status", "active");
+      } catch { }
+    }
+    if ("geolocation" in navigator) {
       setIsLocating(true);
       navigator.geolocation.getCurrentPosition(
         (position) => {
           const { latitude, longitude } = position.coords;
+          const coordsStr = JSON.stringify({ lat: latitude, lng: longitude });
           setUserLocation({ lat: latitude, lng: longitude });
           setIsGpsActive(true);
           setIsLocating(false);
           setCurrentArea("Vị trí hiện tại");
           try {
-            sessionStorage.setItem("ez_gps_coords", JSON.stringify({ lat: latitude, lng: longitude }));
+            sessionStorage.setItem("ez_gps_coords", coordsStr);
             sessionStorage.setItem("ez_gps_status", "active");
+            localStorage.setItem("ez_gps_coords", coordsStr);
+            localStorage.setItem("ez_gps_status", "active");
           } catch { }
         },
         (error) => {
           setIsLocating(false);
-          setIsGpsActive(false);
-          setCurrentArea("");
-          setUserLocation(null);
-          try {
-            sessionStorage.setItem("ez_gps_status", "denied");
-            sessionStorage.removeItem("ez_gps_coords");
-          } catch { }
+          if (error.code === 1) {
+            setIsGpsActive(false);
+            setCurrentArea("");
+            setUserLocation(null);
+            try {
+              sessionStorage.setItem("ez_gps_status", "denied");
+              sessionStorage.removeItem("ez_gps_coords");
+              localStorage.setItem("ez_gps_status", "denied");
+              localStorage.removeItem("ez_gps_coords");
+            } catch { }
+            if (force) {
+              addToast("Trình duyệt đang chặn quyền truy cập vị trí (GPS)", "error");
+            }
+          } else if (force) {
+            const fallbackCoords = { lat: 16.0544, lng: 108.2022 };
+            const coordsStr = JSON.stringify(fallbackCoords);
+            setUserLocation(fallbackCoords);
+            setIsGpsActive(true);
+            setCurrentArea("Vị trí hiện tại");
+            try {
+              sessionStorage.setItem("ez_gps_coords", coordsStr);
+              sessionStorage.setItem("ez_gps_status", "active");
+              localStorage.setItem("ez_gps_coords", coordsStr);
+              localStorage.setItem("ez_gps_status", "active");
+            } catch { }
+          }
           console.warn("Lỗi hoặc từ chối GPS:", error.message);
         },
         { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
@@ -122,17 +154,25 @@ function ExploreContent() {
   // Tự động kiểm tra hoặc hỏi quyền vị trí khi vào app
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const savedGps = sessionStorage.getItem("ez_gps_coords");
-      const gpsStatus = sessionStorage.getItem("ez_gps_status");
+      const savedGps =
+        sessionStorage.getItem("ez_gps_coords") || localStorage.getItem("ez_gps_coords");
+      const gpsStatus =
+        sessionStorage.getItem("ez_gps_status") || localStorage.getItem("ez_gps_status");
 
-      if (savedGps && gpsStatus === "active") {
-        try {
-          const coords = JSON.parse(savedGps);
-          setUserLocation(coords);
-          setIsGpsActive(true);
-          setCurrentArea("Vị trí hiện tại");
-          return;
-        } catch { }
+      if (gpsStatus === "active") {
+        if (savedGps) {
+          try {
+            const coords = JSON.parse(savedGps);
+            setUserLocation(coords);
+            setIsGpsActive(true);
+            setCurrentArea("Vị trí hiện tại");
+            return;
+          } catch { }
+        }
+        setIsGpsActive(true);
+        setCurrentArea("Vị trí hiện tại");
+        requestGpsLocation(true);
+        return;
       } else if (gpsStatus === "denied") {
         setIsGpsActive(false);
         setCurrentArea("");
@@ -204,6 +244,177 @@ function ExploreContent() {
   const speechRecognitionRef = useRef<any>(null);
   const [sheetContent, setSheetContent] = useState<"none" | "notif" | "area">("none");
   const [currentArea, setCurrentArea] = useState("");
+  const [dbReservations, setDbReservations] = useState<any[]>([]);
+  const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("ezspace_read_notifs");
+      if (saved) setReadNotifIds(JSON.parse(saved));
+    } catch { }
+  }, []);
+
+  useEffect(() => {
+    if (!user?.token) {
+      setDbReservations([]);
+      return;
+    }
+    let cancelled = false;
+    const syncReservations = async () => {
+      try {
+        const res = await getReservationsApi(user.token!, "all");
+        if (!cancelled && res?.success && Array.isArray(res.data)) {
+          setDbReservations(res.data);
+          // Nếu có đơn vừa bị Backend chuyển sang quá hạn 20 phút mất cọc -> báo ngay trên app
+          for (const item of res.data) {
+            if (item.status === "forfeited") {
+              const toastKey = `ez-forfeit-notified-${item.id}`;
+              if (!sessionStorage.getItem(toastKey)) {
+                sessionStorage.setItem(toastKey, "1");
+                const lotLabel = item.lot_name || findFallbackLot(item.parking_lot_id).name;
+                const spotLabel = item.slot_code || "";
+                const depAmt = Number(item.deposit_amount || 50000).toLocaleString("vi-VN");
+                addToast(
+                  `Đơn tại ${lotLabel}${spotLabel ? ` (ô ${spotLabel})` : ""} đã quá hạn 20 phút không đến bãi — tiền cọc ${depAmt}đ đã bị khấu trừ.`,
+                  "error"
+                );
+              }
+            }
+          }
+        }
+      } catch { }
+    };
+    void syncReservations();
+    const onFocus = () => {
+      if (document.visibilityState === "visible") void syncReservations();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
+  }, [user?.token, addToast]);
+
+  const notifications = useMemo(() => {
+    const items: Array<{ id: string; title: string; desc: string; time: string; tone: "danger" | "success" | "info" | "warning"; href?: string }> = [];
+    const seen = new Set<string>();
+
+    const formatRelTime = (raw?: string | number | null) => {
+      if (!raw) return "Gần đây";
+      const t = new Date(raw).getTime();
+      if (!Number.isFinite(t)) return "Gần đây";
+      const diffMin = Math.max(0, Math.floor((Date.now() - t) / 60000));
+      if (diffMin < 1) return "Vừa xong";
+      if (diffMin < 60) return `${diffMin} phút trước`;
+      const diffHr = Math.floor(diffMin / 60);
+      if (diffHr < 24) return `${diffHr} giờ trước`;
+      return new Date(t).toLocaleDateString("vi-VN");
+    };
+
+    for (const r of dbReservations) {
+      const idKey = `db-${r.id}-${r.status}`;
+      if (seen.has(idKey)) continue;
+      seen.add(idKey);
+      const lotLabel = r.lot_name || findFallbackLot(r.parking_lot_id).name;
+      const spotLabel = r.slot_code || "";
+      const dep = Number(r.deposit_amount || 50000).toLocaleString("vi-VN");
+      const timeText = formatRelTime(r.updated_at || r.created_at);
+
+      if (r.status === "forfeited") {
+        items.push({
+          id: idKey,
+          title: "Quá hạn đến bãi — Mất tiền cọc",
+          desc: `Đơn EZ-${r.id} tại ${lotLabel} (ô ${spotLabel}) đã quá hạn 20 phút không check-in. Tiền cọc ${dep}đ đã bị khấu trừ và ô đã được mở lại.`,
+          time: timeText,
+          tone: "danger",
+          href: "/lich-su",
+        });
+      } else if (r.status === "refunded") {
+        items.push({
+          id: idKey,
+          title: "Hoàn cọc về Ví EZ-Space",
+          desc: `Đã hoàn ${dep}đ tiền cọc của đơn EZ-${r.id} (${lotLabel} · ô ${spotLabel}) vào Ví EZ-Space của bạn.`,
+          time: timeText,
+          tone: "success",
+          href: "/chi-tiet-quy-tien",
+        });
+      } else if (r.status === "paid") {
+        items.push({
+          id: idKey,
+          title: "Đặt cọc thành công",
+          desc: `Vé QR tại ${lotLabel} (ô ${spotLabel}) đã sẵn sàng. Vui lòng quét QR trong vòng 20 phút kể từ giờ vào.`,
+          time: timeText,
+          tone: "info",
+          href: `/ve/${r.id}`,
+        });
+      } else if (r.status === "entered") {
+        items.push({
+          id: idKey,
+          title: "Xe đang đỗ trong bãi",
+          desc: `Xe của bạn đang đỗ tại ${lotLabel} (ô ${spotLabel}). Nhớ quét QR tại cổng khi rời bãi.`,
+          time: timeText,
+          tone: "warning",
+          href: "/ve-dang-do",
+        });
+      }
+      if (items.length >= 8) break;
+    }
+
+    if (items.length === 0) {
+      const localList = [activeBooking, ...history].filter(Boolean) as NonNullable<typeof activeBooking>[];
+      for (const b of localList.slice(0, 6)) {
+        const idKey = `local-${b.id}-${b.status}`;
+        if (seen.has(idKey)) continue;
+        seen.add(idKey);
+        const lotLabel = findFallbackLot(b.lotId).name;
+        const timeText = formatRelTime(b.createdAt);
+        if (b.status === "forfeited") {
+          items.push({
+            id: idKey,
+            title: "Quá hạn đến bãi — Mất tiền cọc",
+            desc: `Đơn tại ${lotLabel} (ô ${b.spotId}) đã quá hạn 20 phút. Tiền cọc 50.000đ đã bị giữ lại.`,
+            time: timeText,
+            tone: "danger",
+            href: "/lich-su",
+          });
+        } else if (b.status === "refunded") {
+          items.push({
+            id: idKey,
+            title: "Hoàn cọc về Ví EZ-Space",
+            desc: `Đã hoàn 50.000đ tiền cọc cho lượt đặt tại ${lotLabel} (ô ${b.spotId}).`,
+            time: timeText,
+            tone: "success",
+            href: "/chi-tiet-quy-tien",
+          });
+        } else if (b.status === "paid") {
+          items.push({
+            id: idKey,
+            title: "Đặt cọc thành công",
+            desc: `Vé QR tại ${lotLabel} (ô ${b.spotId}) đã sẵn sàng để check-in.`,
+            time: timeText,
+            tone: "info",
+            href: `/ve/${b.id}`,
+          });
+        }
+      }
+    }
+
+    if (items.length === 0) {
+      items.push({
+        id: "welcome-ezspace",
+        title: "Chào mừng đến với EZ-Space",
+        desc: "Chọn bãi đỗ phù hợp trên bản đồ 2D để giữ chỗ trong 10 phút và thanh toán cọc nhanh chóng.",
+        time: "Hệ thống",
+        tone: "info",
+      });
+    }
+
+    return items;
+  }, [dbReservations, activeBooking, history]);
+
+  const unreadNotifCount = notifications.filter((n) => !readNotifIds.includes(n.id)).length;
 
   // Handle click outside to close search history
   useEffect(() => {
@@ -424,7 +635,7 @@ function ExploreContent() {
     <div className="relative w-full h-full min-h-full overflow-hidden flex flex-col bg-[#F1F5F9] text-slate-800 font-sans">
 
       {/* ================= HEADER ================= */}
-      <header className="relative z-30 px-5 pt-2.5 pb-2.5 shrink-0 bg-[#F1F5F9] border-b border-slate-200/70 flex items-center justify-between">
+      <header className="relative z-30 px-5 pt-2.5 pb-2.5 shrink-0 bg-white border-b border-slate-200/70 flex items-center justify-between">
         {/* User Avatar + Greeting + Location */}
         <div className="flex items-center gap-2.5">
           <div className="relative">
@@ -482,6 +693,8 @@ function ExploreContent() {
                 try {
                   sessionStorage.setItem("ez_gps_status", "denied");
                   sessionStorage.removeItem("ez_gps_coords");
+                  localStorage.setItem("ez_gps_status", "denied");
+                  localStorage.removeItem("ez_gps_coords");
                 } catch { }
               } else {
                 // Yêu cầu bật lại GPS
@@ -508,9 +721,11 @@ function ExploreContent() {
             <div className="animate-bell-wiggle inline-flex">
               <Bell size={18} />
             </div>
-            <span className="absolute top-1 right-1 w-4 h-4 bg-rose-500 text-white font-bold text-[9px] rounded-full flex items-center justify-center border-2 border-white">
-              3
-            </span>
+            {unreadNotifCount > 0 && (
+              <span className="absolute top-1 right-1 w-4 h-4 bg-rose-500 text-white font-bold text-[9px] rounded-full flex items-center justify-center border-2 border-white">
+                {unreadNotifCount > 9 ? "9+" : unreadNotifCount}
+              </span>
+            )}
           </button>
         </div>
       </header>
@@ -833,7 +1048,9 @@ function ExploreContent() {
                 <div className="grid grid-cols-2 gap-2 pt-0.5">
                   <button
                     onClick={() => {
-                      const bookedLot = lots.find((l) => l.id === activeBooking?.lotId) || lots[0];
+                      const bookedLot =
+                        lotsList.find((l) => String(l.id) === String(activeBooking?.lotId)) ||
+                        findFallbackLot(activeBooking?.lotId);
                       const query = encodeURIComponent(`${bookedLot.name}, ${bookedLot.address}`);
                       const url = `https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=driving`;
                       window.open(url, "_blank");
@@ -1070,24 +1287,42 @@ function ExploreContent() {
       {/* Notifications BottomSheet */}
       <BottomSheet isOpen={sheetContent === "notif"} onClose={() => setSheetContent("none")} title="Thông báo hệ thống">
         <div className="space-y-3">
-          {[
-            { title: "Phiếu giảm giá 20%", desc: "Bạn có 1 mã ưu đãi 20% sắp hết hạn tại bãi đỗ Cầu Rồng!", time: "10 phút trước" },
-            { title: "Nhận dạng biển số thành công", desc: `Xe ${activeVehicle.plate} đã được đồng bộ với trạm camera tự động.`, time: "1 giờ trước" },
-            { title: "Cập nhật hệ thống EZ-Space", desc: "Đã tối ưu hóa thuật toán đề xuất ô đỗ gần thang máy.", time: "Hôm qua" },
-          ].map((item, i) => (
-            <div key={i} className="flex gap-3 items-start p-3.5 bg-slate-50 rounded-2xl border border-slate-100">
-              <div className="w-9 h-9 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center shrink-0">
-                <Bell size={16} />
+          {notifications.map((item) => {
+            const toneStyle =
+              item.tone === "danger"
+                ? "bg-rose-100 text-rose-600"
+                : item.tone === "success"
+                  ? "bg-emerald-100 text-emerald-600"
+                  : item.tone === "warning"
+                    ? "bg-amber-100 text-amber-600"
+                    : "bg-blue-100 text-blue-600";
+            const card = (
+              <div className="flex gap-3 items-start p-3.5 bg-slate-50 rounded-2xl border border-slate-100 hover:bg-slate-100/70 transition">
+                <div className={clsx("w-9 h-9 rounded-full flex items-center justify-center shrink-0", toneStyle)}>
+                  <Bell size={16} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h4 className="font-bold text-slate-900 text-xs mb-0.5">{item.title}</h4>
+                  <p className="text-[11px] text-slate-500 mb-1 leading-relaxed">{item.desc}</p>
+                  <span className="text-[9px] font-bold text-slate-400">{item.time}</span>
+                </div>
               </div>
-              <div className="flex-1 min-w-0">
-                <h4 className="font-bold text-slate-900 text-xs mb-0.5">{item.title}</h4>
-                <p className="text-[11px] text-slate-500 mb-1">{item.desc}</p>
-                <span className="text-[9px] font-bold text-slate-400">{item.time}</span>
-              </div>
-            </div>
-          ))}
+            );
+            return item.href ? (
+              <Link key={item.id} href={item.href} onClick={() => setSheetContent("none")} className="block">
+                {card}
+              </Link>
+            ) : (
+              <div key={item.id}>{card}</div>
+            );
+          })}
           <button
             onClick={() => {
+              const allIds = notifications.map((n) => n.id);
+              setReadNotifIds(allIds);
+              try {
+                localStorage.setItem("ezspace_read_notifs", JSON.stringify(allIds));
+              } catch { }
               setSheetContent("none");
               addToast("Đã đánh dấu đọc tất cả thông báo", "success");
             }}
@@ -1104,10 +1339,10 @@ function ExploreContent() {
           {/* Nút định vị GPS trực tiếp */}
           <button
             onClick={() => {
-              requestGpsLocation();
+              requestGpsLocation(true);
               setSheetContent("none");
             }}
-            className="w-full text-left px-4 py-3.5 rounded-2xl font-bold transition-all active:scale-95 flex items-center justify-between bg-gradient-to-r from-blue-600 to-blue-700 text-white shadow-md shadow-blue-500/25 mb-3"
+            className="w-full text-left px-4 py-3.5 rounded-2xl font-bold transition-all active:scale-95 flex items-center justify-between bg-gradient-to-r from-blue-600 to-blue-700 text-white shadow-md shadow-blue-500/25"
           >
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center">
@@ -1120,26 +1355,6 @@ function ExploreContent() {
             </div>
             <span className="text-xs bg-white/20 px-2 py-0.5 rounded-md">Bật ngay</span>
           </button>
-
-          {["Hải Châu", "Sơn Trà", "Thanh Khê", "Ngũ Hành Sơn", "Liên Chiểu"].map((dist) => (
-            <button
-              key={dist}
-              onClick={() => {
-                setCurrentArea(`${dist}, Đà Nẵng`);
-                setSearchQuery(dist);
-                setSheetContent("none");
-              }}
-              className={clsx(
-                "w-full text-left px-4 py-3.5 rounded-2xl font-bold transition-colors active:scale-95 flex items-center justify-between",
-                currentArea.includes(dist)
-                  ? "bg-blue-600 text-white shadow-md shadow-blue-500/20"
-                  : "bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-100"
-              )}
-            >
-              <span>Quận {dist}</span>
-              {currentArea.includes(dist) && <CheckCircle size={16} className="text-white" />}
-            </button>
-          ))}
         </div>
       </BottomSheet>
 

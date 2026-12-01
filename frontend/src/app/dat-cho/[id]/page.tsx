@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Building2, CalendarClock, CarFront, Clock3, Info, Landmark, MapPin, ShieldCheck, Wallet } from "lucide-react";
 import { getLotByIdApi, releaseSpotApi } from "@/lib/api";
-import { lots } from "@/lib/mock/lots";
+import { findFallbackLot } from "@/lib/mock/lots";
 import { useStore } from "@/store";
 import { calculateDetailedFee } from "@/lib/pricing";
 import { formatBookingTime, parseBookingTime } from "@/lib/booking-time";
@@ -40,7 +40,7 @@ export default function CheckoutPage() {
   const [method, setMethod] = useState<Method>("wallet");
   const [agree, setAgree] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const fallback = lots.find((l) => l.id === booking?.lotId) || lots[0];
+  const fallback = findFallbackLot(booking?.lotId);
   const [lotName, setLotName] = useState(fallback.name);
   const [address, setAddress] = useState(fallback.address);
   const [rate, setRate] = useState(fallback.price);
@@ -56,7 +56,7 @@ export default function CheckoutPage() {
   useEffect(() => { setReady(true); const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
   useEffect(() => {
     if (!booking?.lotId) return;
-    const fallbackLot = lots.find((l) => l.id === booking.lotId) || lots[0];
+    const fallbackLot = findFallbackLot(booking.lotId);
     setLotName(fallbackLot.name); setAddress(fallbackLot.address); setRate(fallbackLot.price);
     let cancelled = false;
     void getLotByIdApi(booking.lotId).then((lot) => {

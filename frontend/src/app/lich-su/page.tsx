@@ -406,21 +406,16 @@ function HistoryContent() {
           <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm text-center">
             <span className="text-[10px] font-semibold text-slate-400 uppercase">Tổng lượt đỗ</span>
             <div className="text-lg font-black text-slate-900 mt-0.5">{totalTrips} lượt</div>
-            <span className="text-[9px] text-emerald-600 font-bold flex items-center justify-center gap-0.5">
-              <TrendingUp size={10} /> {totalTrips > 0 ? `+${totalTrips} tháng này` : "0 tháng này"}
-            </span>
           </div>
 
           <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm text-center">
             <span className="text-[10px] font-semibold text-slate-400 uppercase">Tổng chi tiêu</span>
             <div className="text-lg font-black text-blue-600 mt-0.5">{totalSpent.toLocaleString("vi-VN")}đ</div>
-            <span className="text-[9px] text-slate-400 font-medium">VNĐ</span>
           </div>
 
           <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm text-center">
             <span className="text-[10px] font-semibold text-slate-400 uppercase">Tổng thời gian</span>
             <div className="text-lg font-black text-slate-900 mt-0.5">{totalHours} giờ</div>
-            <span className="text-[9px] text-slate-400 font-medium">{totalHours > 0 ? "tiết kiệm 20%" : "--"}</span>
           </div>
         </div>
 

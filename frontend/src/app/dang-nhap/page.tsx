@@ -299,7 +299,7 @@ export default function AuthPage() {
           }))
           : [];
         setStatus("success");
-        setSuccessMsg("Đăng nhập thành công! Đang chuyển hướng...");
+        setSuccessMsg("Đăng nhập thành công!");
         let redirectTo = "/kham-pha";
         if (typeof window !== "undefined") {
           const from = new URLSearchParams(window.location.search).get("from");
@@ -328,13 +328,11 @@ export default function AuthPage() {
         setStatus("idle");
         const errMsg = res.message || "Tài khoản hoặc mật khẩu không chính xác";
         setErrors({ general: errMsg });
-        addToast(errMsg, "error");
       }
     } catch {
       setStatus("idle");
       const netErrMsg = "Không thể kết nối đến máy chủ Backend (vui lòng kiểm tra API)";
       setErrors({ general: netErrMsg });
-      addToast(netErrMsg, "error");
     }
   };
 
@@ -487,23 +485,22 @@ export default function AuthPage() {
           type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
         }));
 
-      if (res.data?.user && res.data?.token) {
-        login({
-          id: res.data.user.id,
-          name: res.data.user.full_name || regData.fullName,
-          email: res.data.user.email || regData.email,
-          phone: res.data.user.phone || regData.phone,
-          role: res.data.user.role || "customer",
-          token: res.data.token,
-          vehicles: returnedVehicles,
-          avatar: res.data.user.avatar_url || "",
-        });
-      }
-
       setStatus("success");
-      setSuccessMsg("Đăng ký thành công! Đang chuyển hướng vào ứng dụng...");
+      setSuccessMsg("Đăng ký thành công!");
 
       setTimeout(() => {
+        if (res.data?.user && res.data?.token) {
+          login({
+            id: res.data.user.id,
+            name: res.data.user.full_name || regData.fullName,
+            email: res.data.user.email || regData.email,
+            phone: res.data.user.phone || regData.phone,
+            role: res.data.user.role || "customer",
+            token: res.data.token,
+            vehicles: returnedVehicles,
+            avatar: res.data.user.avatar_url || "",
+          });
+        }
         setStatus("idle");
         router.push("/kham-pha");
       }, 1200);
@@ -845,7 +842,7 @@ export default function AuthPage() {
             </div>
 
             {/* ANIMATED CAR TRAVELLING INTO SPOT */}
-            <div className="absolute top-0 left-0 animate-car-loop pointer-events-none z-20">
+            <div className="absolute top-0 right-[18px] animate-car-loop pointer-events-none z-20">
               <div className="w-5 h-3 bg-gradient-to-r from-blue-600 to-sky-500 rounded-sm shadow-[0_2px_8px_rgba(37,99,235,0.4)] flex items-center justify-between px-0.5 border border-white">
                 <div className="w-1 h-1.5 bg-amber-300 rounded-[1px]"></div>
                 <div className="w-1 h-1 bg-white/70 rounded-[1px]"></div>
@@ -901,9 +898,8 @@ export default function AuthPage() {
                   Chào mừng trở lại! 👋
                 </h2>
                 <p
-                  className={`text-xs mt-1.5 ${
-                    isDark ? "text-slate-400" : "text-slate-500"
-                  }`}
+                  className={`text-xs mt-1.5 ${isDark ? "text-slate-400" : "text-slate-500"
+                    }`}
                 >
                   Đăng nhập để đặt chỗ nhanh và mở khóa barie tự động
                 </p>
@@ -914,9 +910,8 @@ export default function AuthPage() {
                   {/* Email / Phone Field */}
                   <div>
                     <label
-                      className={`block text-xs font-semibold mb-2 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-xs font-semibold mb-2 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Email hoặc Số điện thoại
                     </label>
@@ -930,16 +925,14 @@ export default function AuthPage() {
                         onChange={(e) =>
                           setLoginData({ ...loginData, account: e.target.value })
                         }
-                        placeholder="Nhập email hoặc sđt"
-                        className={`w-full pl-10 pr-3.5 py-3.5 rounded-2xl text-xs border transition-all outline-none ${
-                          errors.account
-                            ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
-                            : ""
-                        } ${
-                          isDark
+                        placeholder="Nhập Email hoặc SĐT"
+                        className={`w-full pl-10 pr-3.5 py-3.5 rounded-2xl text-xs border transition-all outline-none ${errors.account
+                          ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
+                          : ""
+                          } ${isDark
                             ? "bg-slate-900/90 border-slate-700/80 text-white placeholder-slate-500 focus:border-blue-500 focus:bg-slate-900"
                             : "bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                     </div>
                     {errors.account && (
@@ -953,9 +946,8 @@ export default function AuthPage() {
                   <div>
                     <div className="flex items-center justify-between mb-2">
                       <label
-                        className={`text-xs font-semibold ${
-                          isDark ? "text-slate-300" : "text-slate-700"
-                        }`}
+                        className={`text-xs font-semibold ${isDark ? "text-slate-300" : "text-slate-700"
+                          }`}
                       >
                         Mật khẩu
                       </label>
@@ -988,16 +980,14 @@ export default function AuthPage() {
                         onChange={(e) =>
                           setLoginData({ ...loginData, password: e.target.value })
                         }
-                        placeholder="Nhập Mật khẩu"
-                        className={`w-full pl-10 pr-10 py-3.5 rounded-2xl text-xs border transition-all outline-none ${
-                          errors.password
-                            ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
-                            : ""
-                        } ${
-                          isDark
+                        placeholder="Nhập mật khẩu"
+                        className={`w-full pl-10 pr-10 py-3.5 rounded-2xl text-xs border transition-all outline-none ${errors.password
+                          ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
+                          : ""
+                          } ${isDark
                             ? "bg-slate-900/90 border-slate-700/80 text-white placeholder-slate-500 focus:border-blue-500 focus:bg-slate-900"
                             : "bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                       <button
                         type="button"
@@ -1029,11 +1019,10 @@ export default function AuthPage() {
                         className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                       />
                       <span
-                        className={`text-xs ${
-                          isDark ? "text-slate-300" : "text-slate-600 font-medium"
-                        }`}
+                        className={`text-xs ${isDark ? "text-slate-300" : "text-slate-600 font-medium"
+                          }`}
                       >
-                        Ghi nhớ đăng nhập trên thiết bị này
+                        Ghi nhớ đăng nhập
                       </span>
                     </label>
                   </div>
@@ -1070,9 +1059,8 @@ export default function AuthPage() {
                   {/* BOTTOM GROUP: REGISTER LINK */}
                   <div className="text-center">
                     <p
-                      className={`text-xs ${
-                        isDark ? "text-slate-400" : "text-slate-600 font-medium"
-                      }`}
+                      className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600 font-medium"
+                        }`}
                     >
                       Chưa có tài khoản?{" "}
                       <button

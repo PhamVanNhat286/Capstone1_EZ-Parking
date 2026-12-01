@@ -2,7 +2,7 @@
 import { useEffect } from "react";
 import { useStore } from "@/store";
 import { AnimatePresence, motion } from "framer-motion";
-import { clsx } from "clsx";
+import { AlertCircle, CheckCircle, Info } from "lucide-react";
 
 export default function ToastContainer() {
   const toasts = useStore((s) => s.toasts);
@@ -14,7 +14,7 @@ export default function ToastContainer() {
   }, [tick]);
 
   return (
-    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-full max-w-[400px] px-4 pointer-events-none">
+    <div className="fixed top-12 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-full max-w-[400px] px-4 pointer-events-none">
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.div
@@ -22,14 +22,16 @@ export default function ToastContainer() {
             initial={{ opacity: 0, y: -20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -20, scale: 0.95 }}
-            className={clsx(
-              "px-4 py-3 rounded-xl shadow-lg font-medium text-sm text-center border",
-              t.type === "error" ? "bg-red-50 text-red-600 border-red-200" :
-              t.type === "success" ? "bg-emerald-50 text-emerald-600 border-emerald-200" :
-              "bg-slate-800 text-white border-slate-700"
-            )}
+            className="bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center space-x-2.5 text-xs font-semibold"
           >
-            {t.message}
+            {t.type === "error" ? (
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            ) : t.type === "success" ? (
+              <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <Info className="w-4 h-4 text-sky-400 shrink-0" />
+            )}
+            <span>{t.message}</span>
           </motion.div>
         ))}
       </AnimatePresence>

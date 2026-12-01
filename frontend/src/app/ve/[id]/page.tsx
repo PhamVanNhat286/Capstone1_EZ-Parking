@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { getLotByIdApi, getReservationByIdApi, getRelocationOptionsApi, releaseSpotApi, cancelReservationApi, requestOccupiedSlotRefundApi, switchReservationSlotApi, type RelocationOption } from "@/lib/api";
-import { lots } from "@/lib/mock/lots";
+import { findFallbackLot } from "@/lib/mock/lots";
 import { calculateDetailedFee } from "@/lib/pricing";
 import { useStore } from "@/store";
 import { formatBookingTime } from "@/lib/booking-time";
@@ -162,49 +162,49 @@ export default function TicketPage() {
   // Merge DB booking or Fallback to Store
   const booking = dbBooking
     ? {
-        id: `EZ-${dbBooking.id}`,
-        backendId: dbBooking.id,
-        lotId: String(dbBooking.parking_lot_id),
-        spotId: dbBooking.slot_code,
-        vehicleId: String(dbBooking.vehicle_id || ""),
-        status: dbBooking.status,
-        holdExpiresAt: dbBooking.hold_expires_at ? new Date(dbBooking.hold_expires_at).getTime() : 0,
-        arrivalExpiresAt: dbBooking.arrival_expires_at ? new Date(dbBooking.arrival_expires_at).getTime() : 0,
-        startTime: dbBooking.start_time,
-        endTime: dbBooking.expected_end_time,
-        estimatedHours: computeParkingDuration(dbBooking.start_time, dbBooking.expected_end_time, 2).hours,
-        createdAt: new Date(dbBooking.created_at).getTime(),
-        depositAmount: Number(dbBooking.deposit_amount) || DEPOSIT,
-        hourlyRate: Number(dbBooking.hourly_rate) || 20000,
-        totalAmount: dbBooking.total_amount != null ? Number(dbBooking.total_amount) : undefined,
-        qrPayload: dbBooking.qr_payload,
-        licensePlate: dbBooking.license_plate,
-        vehicleType: dbBooking.vehicle_type,
-        vehicleName: dbBooking.vehicle_name,
-        lotName: dbBooking.lot_name,
-        lotAddress: dbBooking.lot_address,
-        latitude: dbBooking.latitude,
-        longitude: dbBooking.longitude,
-        checkInAt: dbBooking.check_in_at,
-        checkOutAt: dbBooking.check_out_at,
-      }
+      id: `EZ-${dbBooking.id}`,
+      backendId: dbBooking.id,
+      lotId: String(dbBooking.parking_lot_id),
+      spotId: dbBooking.slot_code,
+      vehicleId: String(dbBooking.vehicle_id || ""),
+      status: dbBooking.status,
+      holdExpiresAt: dbBooking.hold_expires_at ? new Date(dbBooking.hold_expires_at).getTime() : 0,
+      arrivalExpiresAt: dbBooking.arrival_expires_at ? new Date(dbBooking.arrival_expires_at).getTime() : 0,
+      startTime: dbBooking.start_time,
+      endTime: dbBooking.expected_end_time,
+      estimatedHours: computeParkingDuration(dbBooking.start_time, dbBooking.expected_end_time, 2).hours,
+      createdAt: new Date(dbBooking.created_at).getTime(),
+      depositAmount: Number(dbBooking.deposit_amount) || DEPOSIT,
+      hourlyRate: Number(dbBooking.hourly_rate) || 20000,
+      totalAmount: dbBooking.total_amount != null ? Number(dbBooking.total_amount) : undefined,
+      qrPayload: dbBooking.qr_payload,
+      licensePlate: dbBooking.license_plate,
+      vehicleType: dbBooking.vehicle_type,
+      vehicleName: dbBooking.vehicle_name,
+      lotName: dbBooking.lot_name,
+      lotAddress: dbBooking.lot_address,
+      latitude: dbBooking.latitude,
+      longitude: dbBooking.longitude,
+      checkInAt: dbBooking.check_in_at,
+      checkOutAt: dbBooking.check_out_at,
+    }
     : activeBooking?.id === id || String(activeBooking?.backendId) === id
-    ? activeBooking
-    : history.find((item) => item.id === id || String(item.backendId) === id);
+      ? activeBooking
+      : history.find((item) => item.id === id || String(item.backendId) === id);
 
   const vehicle = dbBooking
     ? {
-        plate: dbBooking.license_plate || "43A-123.45",
-        type: dbBooking.vehicle_type || "SUV",
-        name: dbBooking.vehicle_name || "Xe của bạn",
-      }
+      plate: dbBooking.license_plate || "43A-123.45",
+      type: dbBooking.vehicle_type || "SUV",
+      name: dbBooking.vehicle_name || "Xe của bạn",
+    }
     : vehicles.find((v) => v.id === booking?.vehicleId) || {
-        plate: "43A-123.45",
-        type: "SUV",
-        name: "Xe của bạn",
-      };
+      plate: "43A-123.45",
+      type: "SUV",
+      name: "Xe của bạn",
+    };
 
-  const fallback = lots.find((l) => l.id === booking?.lotId) || lots[0];
+  const fallback = findFallbackLot(booking?.lotId);
 
   const [lot, setLot] = useState({
     name: dbBooking?.lot_name || fallback.name,
@@ -230,7 +230,7 @@ export default function TicketPage() {
     let cancelled = false;
     const check = async () => {
       if (!bookingStart || Date.now() < new Date(bookingStart).getTime() ||
-          !arrivalExpiry || Date.now() > arrivalExpiry) return;
+        !arrivalExpiry || Date.now() > arrivalExpiry) return;
       try {
         const result = await getRelocationOptionsApi(reservationKey, user.token);
         if (!cancelled && result.success) setRelocation(result.data?.needsMove ? {
@@ -289,7 +289,7 @@ export default function TicketPage() {
 
   useEffect(() => {
     if (!booking?.lotId) return;
-    const base = lots.find((l) => l.id === booking.lotId) || lots[0];
+    const base = findFallbackLot(booking.lotId);
     setLot({
       name: base.name,
       address: base.address,
@@ -471,52 +471,29 @@ export default function TicketPage() {
     booking.status === "paid"
       ? "ĐÃ ĐẶT CỌC"
       : booking.status === "entered"
-      ? "ĐÃ CHECK-IN"
-      : booking.status === "completed"
-      ? "ĐÃ HOÀN THÀNH"
-      : booking.status === "cancelled"
-      ? "ĐÃ HỦY"
-      : booking.status === "refunded"
-      ? "ĐÃ HOÀN CỌC"
-      : booking.status === "forfeited"
-      ? "HẾT HẠN"
-      : "CHƯA THANH TOÁN";
+        ? "ĐÃ CHECK-IN"
+        : booking.status === "completed"
+          ? "ĐÃ HOÀN THÀNH"
+          : booking.status === "cancelled"
+            ? "ĐÃ HỦY"
+            : booking.status === "refunded"
+              ? "ĐÃ HOÀN CỌC"
+              : booking.status === "forfeited"
+                ? "HẾT HẠN"
+                : "CHƯA THANH TOÁN";
 
   return (
     <div className="h-full flex flex-col bg-[#f1f5f9] text-slate-900 overflow-hidden">
-      {/* 1. Header cố định phía trên */}
-      <header className="shrink-0 bg-white sticky top-0 z-20 px-4 py-3 flex justify-between items-center border-b border-slate-100 shadow-xs">
-        <button
-          aria-label="Quay lại"
-          onClick={() => router.push(booking.status === "paid" ? "/kham-pha" : "/lich-su")}
-          className="w-9 h-9 rounded-full bg-slate-100 grid place-items-center active:scale-95 transition-transform"
-        >
-          <ArrowLeft size={19} />
-        </button>
-        <div className="text-center">
-          <h1 className="font-extrabold text-base">Vé vào bãi</h1>
-          <p className="text-[11px] text-slate-500">Đưa mã QR cho nhân viên quét tại cổng</p>
-        </div>
-        <button
-          aria-label="Trợ giúp"
-          onClick={() => setShowHelp(true)}
-          className="w-9 h-9 rounded-full bg-slate-100 grid place-items-center active:scale-95 transition-transform"
-        >
-          <CircleHelp size={18} />
-        </button>
-      </header>
-
-      {/* 2. Thân nội dung cuộn (kéo lên kéo xuống thoải mái) */}
+      {/* 1. Thân nội dung cuộn (kéo lên kéo xuống thoải mái) */}
       <div className="flex-1 overflow-y-auto px-4 pt-4 pb-4 space-y-4 no-scrollbar">
         {/* Card trạng thái & Countdown */}
         <div
-          className={`${
-            booking.status === "paid"
-              ? "bg-blue-50 border-blue-100"
-              : booking.status === "entered"
+          className={`${booking.status === "paid"
+            ? "bg-blue-50 border-blue-100"
+            : booking.status === "entered"
               ? "bg-emerald-50 border-emerald-100"
               : "bg-slate-200 border-slate-300"
-          } border rounded-2xl p-4 flex items-center gap-3`}
+            } border rounded-2xl p-4 flex items-center gap-3`}
         >
           <div className="w-11 h-11 rounded-full bg-white grid place-items-center text-blue-600 shrink-0">
             <Clock3 size={23} />
@@ -534,8 +511,8 @@ export default function TicketPage() {
                   ? `Quét vào bãi từ ${new Date(qrOpensAt).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
                   : `Đến bãi trước ${new Date(booking.arrivalExpiresAt || 0).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
                 : booking.status === "entered"
-                ? "Xe đã được xác nhận vào bãi"
-                : "Vé không còn dùng để vào bãi"}
+                  ? "Xe đã được xác nhận vào bãi"
+                  : "Vé không còn dùng để vào bãi"}
             </p>
             <p className="text-[11px] text-slate-500 mt-0.5">
               {booking.status === "paid"
@@ -561,9 +538,8 @@ export default function TicketPage() {
               onClick={() => setFullscreen(true)}
               title="Phóng to mã QR"
               disabled={!showQR}
-              className={`mx-auto my-4 bg-white p-3 border-2 rounded-2xl relative ${
-                validQR ? "border-blue-600" : beforeQrWindow ? "border-amber-400" : "border-slate-200 opacity-30"
-              }`}
+              className={`mx-auto my-4 bg-white p-3 border-2 rounded-2xl relative ${validQR ? "border-blue-600" : beforeQrWindow ? "border-amber-400" : "border-slate-200 opacity-30"
+                }`}
               id="ticket-qr"
             >
               {showQR ? <QRCodeSVG value={qrPayload} size={216} marginSize={1} fgColor="#0f172a" /> : <div className="w-[216px] h-[216px] grid place-items-center text-xs text-slate-500 text-center">Mã QR đã hết hiệu lực</div>}
@@ -636,8 +612,8 @@ export default function TicketPage() {
                 {startTimeFormatted && endTimeFormatted
                   ? `${startTimeFormatted} - ${endTimeFormatted}`
                   : booking.startTime && booking.endTime
-                  ? `${formatClockTime(booking.startTime)} - ${formatClockTime(booking.endTime)}`
-                  : `${booking.estimatedHours || 2} giờ`}
+                    ? `${formatClockTime(booking.startTime)} - ${formatClockTime(booking.endTime)}`
+                    : `${booking.estimatedHours || 2} giờ`}
               </p>
               {parkingDateRange && (
                 <p className="text-xs text-slate-600 mt-0.5">{parkingDateRange}</p>
@@ -709,35 +685,37 @@ export default function TicketPage() {
         )}
       </div>
 
-      {/* 3. Khung 3 nút cố định LUÔN Ở DƯỚI CÙNG (không bị cuộn mất) */}
-      <div className="shrink-0 bg-white border-t border-slate-200/90 px-4 py-3 space-y-2 z-20 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] pb-[calc(14px+env(safe-area-inset-bottom))]">
-        {/* Nút 1: Dẫn đường đến bãi (Đi thẳng vào Google Maps) */}
-        {validQR && (
-          <button
-            onClick={openGoogleMaps}
-            className="w-full rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white py-3.5 font-extrabold flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all"
-          >
-            <Navigation size={18} /> Dẫn đường đến bãi <ArrowRight size={17} />
-          </button>
-        )}
+      {/* 2. Khung 3 nút cố định LUÔN Ở DƯỚI CÙNG (không bị cuộn mất) */}
+      <div className="shrink-0 bg-white border-t border-slate-200/90 px-5 py-3.5 z-20 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
+        <div className="w-full max-w-[360px] mx-auto flex flex-col items-center gap-2.5">
+          {/* Nút 1: Dẫn đường đến bãi (Đi thẳng vào Google Maps) */}
+          {validQR && (
+            <button
+              onClick={openGoogleMaps}
+              className="w-full rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white py-3.5 font-extrabold flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all"
+            >
+              <Navigation size={18} /> Dẫn đường đến bãi <ArrowRight size={17} />
+            </button>
+          )}
 
-        {/* Nút 2: Trợ giúp */}
-        <button
-          onClick={() => setShowHelp(true)}
-          className="w-full bg-white hover:bg-slate-50 active:scale-[0.99] rounded-2xl border border-slate-200 py-3 text-blue-700 font-bold flex items-center justify-center gap-2 transition-all text-sm"
-        >
-          <CircleHelp size={17} /> Trợ giúp
-        </button>
-
-        {/* Nút 3: Hủy đặt chỗ */}
-        {booking.status === "paid" && (
+          {/* Nút 2: Trợ giúp */}
           <button
-            onClick={() => setShowCancel(true)}
-            className="block mx-auto pt-1 pb-0.5 text-xs font-semibold text-rose-500 hover:text-rose-700 active:scale-95 transition-transform"
+            onClick={() => setShowHelp(true)}
+            className="w-full bg-white hover:bg-slate-50 active:scale-[0.99] rounded-2xl border border-slate-200 py-3 text-blue-700 font-bold flex items-center justify-center gap-2 transition-all text-sm"
           >
-            Hủy đặt chỗ
+            <CircleHelp size={17} /> Trợ giúp
           </button>
-        )}
+
+          {/* Nút 3: Hủy đặt chỗ */}
+          {booking.status === "paid" && (
+            <button
+              onClick={() => setShowCancel(true)}
+              className="w-full py-1 text-center text-xs font-semibold text-rose-500 hover:text-rose-700 active:scale-95 transition-transform"
+            >
+              Hủy đặt chỗ
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Fullscreen QR Modal */}

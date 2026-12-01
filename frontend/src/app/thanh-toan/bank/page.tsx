@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, Check, Clock3, Copy, ExternalLink, Landmark, LoaderCircle } from 'lucide-react';
 import { API_BASE_URL } from '@/lib/config';
 import { getLotByIdApi } from '@/lib/api';
-import { lots } from '@/lib/mock/lots';
+import { findFallbackLot } from '@/lib/mock/lots';
 import { calculateDetailedFee } from '@/lib/pricing';
 import { useStore } from '@/store';
 import { formatBookingRange } from '@/lib/booking-time';
@@ -39,7 +39,7 @@ export default function BankPaymentPage() {
   const [copied, setCopied] = useState('');
   const [now, setNow] = useState(Date.now());
 
-  const fallbackLot = lots.find((lot) => lot.id === booking?.lotId) || lots[0];
+  const fallbackLot = findFallbackLot(booking?.lotId);
   const [hourlyRate, setHourlyRate] = useState(fallbackLot.price);
   const [lotName, setLotName] = useState(fallbackLot.name);
 
@@ -73,7 +73,7 @@ export default function BankPaymentPage() {
   useEffect(() => {
     if (!booking?.lotId) return;
     let cancelled = false;
-    const base = lots.find((lot) => lot.id === booking.lotId) || lots[0];
+    const base = findFallbackLot(booking.lotId);
     setHourlyRate(base.price);
     setLotName(base.name);
     void getLotByIdApi(booking.lotId).then((result) => {

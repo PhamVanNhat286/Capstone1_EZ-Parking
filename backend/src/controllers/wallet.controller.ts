@@ -70,22 +70,25 @@ export const withdraw = async (req: AuthRequest, res: Response): Promise<void> =
     }
 
     const { amount, bank_name, account_number, account_name } = req.body;
-    const withdrawAmount = Number(amount);
+    const withdrawAmount = Math.round(Number(amount));
+    const cleanBankName = typeof bank_name === "string" ? bank_name.trim() : "";
+    const cleanAccountNumber = typeof account_number === "string" ? account_number.replace(/\s+/g, "").trim() : "";
+    const rawAccountName = typeof account_name === "string" ? account_name.trim() : "";
 
-    if (isNaN(withdrawAmount) || withdrawAmount <= 0) {
-      res.status(400).json({ success: false, message: "Số tiền rút không hợp lệ" });
+    if (!Number.isFinite(withdrawAmount) || withdrawAmount < 10000) {
+      res.status(400).json({ success: false, message: "Số tiền rút tối thiểu là 10.000đ" });
       return;
     }
 
-    if (!bank_name || !account_number) {
+    if (!cleanBankName || !cleanAccountNumber) {
       res.status(400).json({ success: false, message: "Vui lòng cung cấp đầy đủ thông tin tài khoản ngân hàng nhận tiền" });
       return;
     }
 
     await client.query("BEGIN");
 
-    // Khóa dòng user để kiểm tra số dư
-    const userRes = await client.query("SELECT wallet_balance FROM users WHERE id = $1 FOR UPDATE", [userId]);
+    // Khóa dòng user để kiểm tra số dư (chống bấm rút 2 tab cùng lúc làm âm ví)
+    const userRes = await client.query("SELECT full_name, wallet_balance FROM users WHERE id = $1 FOR UPDATE", [userId]);
     if (userRes.rows.length === 0) {
       await client.query("ROLLBACK");
       res.status(404).json({ success: false, message: "Không tìm thấy người dùng" });
@@ -102,35 +105,54 @@ export const withdraw = async (req: AuthRequest, res: Response): Promise<void> =
       return;
     }
 
+    const finalAccountName = (rawAccountName || userRes.rows[0].full_name || "").toUpperCase();
+
     // Trừ số dư ví
     const newBalance = currentBalance - withdrawAmount;
     await client.query("UPDATE users SET wallet_balance = $1, updated_at = NOW() WHERE id = $2", [newBalance, userId]);
 
     // Ghi nhận biến động số dư ví
-    const desc = `Rút tiền về ${bank_name} (${account_number})`;
+    const desc = `Rút tiền về ${cleanBankName} (${cleanAccountNumber})`;
     const txRes = await client.query(
       `INSERT INTO wallet_transactions (user_id, amount, type, status, description, bank_name, account_number, account_name)
        VALUES ($1, $2, 'WITHDRAW', 'success', $3, $4, $5, $6)
        RETURNING id, amount, type, status, description, bank_name, account_number, account_name, created_at`,
-      [userId, -withdrawAmount, desc, bank_name, account_number, account_name || ""]
+      [userId, -withdrawAmount, desc, cleanBankName, cleanAccountNumber, finalAccountName]
     );
 
-    // Ghi audit log
+    const tx = txRes.rows[0];
+
+    // Ghi vết đối soát WALLET_WITHDRAW vào audit_logs
     await client.query(
-      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, note)
-       VALUES ($1, 'WALLET_WITHDRAW', 'wallet_transaction', $2, $3)`,
-      [userId, txRes.rows[0].id, `Rút ${withdrawAmount.toLocaleString("vi-VN")}đ về ${bank_name} - ${account_number}`]
+      `INSERT INTO audit_logs (user_id, action, entity_type, entity_id, old_value, new_value, note)
+       VALUES ($1, 'WALLET_WITHDRAW', 'wallet_transaction', $2, $3::jsonb, $4::jsonb, $5)`,
+      [
+        userId,
+        tx.id,
+        JSON.stringify({ wallet_balance: currentBalance }),
+        JSON.stringify({
+          wallet_balance: newBalance,
+          withdraw_amount: withdrawAmount,
+          bank_name: cleanBankName,
+          account_number: cleanAccountNumber,
+          account_name: finalAccountName,
+        }),
+        `Rút ${withdrawAmount.toLocaleString("vi-VN")}đ về ${cleanBankName} - ${cleanAccountNumber} (${finalAccountName})`,
+      ]
     );
 
     await client.query("COMMIT");
 
     res.json({
       success: true,
-      message: `Đã rút thành công ${withdrawAmount.toLocaleString("vi-VN")}đ về tài khoản ${bank_name} (${account_number})!`,
+      message: `Đã rút thành công ${withdrawAmount.toLocaleString("vi-VN")}đ về tài khoản ${cleanBankName} (${cleanAccountNumber})!`,
       data: {
         withdrawn_amount: withdrawAmount,
         remaining_balance: newBalance,
-        transaction: txRes.rows[0],
+        transaction: {
+          ...tx,
+          amount: Number(tx.amount),
+        },
       },
     });
   } catch (error) {
