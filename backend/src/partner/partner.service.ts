@@ -86,11 +86,13 @@ export async function loadSnapshot(client: PoolClient, managerId: string) {
   return { manager_id: String(manager.id), synced_at: new Date().toISOString(), data: Object.fromEntries(Object.entries(data).map(([table, rows]) => [table, publicRows(rows)])) };
 }
 
+const managerHistoryActions = new Set([
+  'lot_created', 'lot_updated', 'slot_updated', 'pricing_updated', 'reservation_cancelled', 'report_viewed',
+]);
 async function log(client: PoolClient, manager: string, lot: string | null, action: string, table: string, entityId: string, before: any, after: any, note: string) {
   const values = [manager, lot, action, table, entityId, before === null ? null : JSON.stringify(publicJson(before)), JSON.stringify(publicJson(after)), note];
   await client.query('INSERT INTO audit_logs(user_id,parking_lot_id,action,entity_type,entity_id,old_value,new_value,note) VALUES($1,$2,$3,$4,$5,$6,$7,$8)', values);
-  // Gate events are recorded in audit_logs because manager_action_type has no gate actions.
-  if (lot && action !== 'CHECK_IN' && action !== 'CHECK_OUT') {
+  if (lot && managerHistoryActions.has(action)) {
     await client.query('INSERT INTO manager_history(manager_id,parking_lot_id,action_type,old_value,new_value,note) VALUES($1,$2,$3,$4,$5,$6)', [manager, lot, action, values[5], values[6], note]);
   }
 }
@@ -151,6 +153,20 @@ export async function saveSlot(client: PoolClient, manager: string, input: any, 
   await log(client, manager, lotId, 'slot_updated', 'slots', after.id, before, after, 'Cấu hình vị trí và tình trạng ô đỗ');
   return after.id;
 }
+export async function deleteSlot(client: PoolClient, manager: string, input: { parking_lot_id?: unknown; expected_updated_at?: unknown }, slotId: string) {
+  const lotId = id(input.parking_lot_id);
+  await ownLot(client, manager, lotId);
+  const slot = (await client.query('SELECT * FROM slots WHERE id=$1 AND parking_lot_id=$2 FOR UPDATE', [slotId, lotId])).rows[0];
+  if (!slot) throw new PartnerError(404, 'Không tìm thấy ô trong bãi.');
+  assertVersion(slot, input.expected_updated_at);
+  if (['holding', 'occupied'].includes(slot.status)) throw new PartnerError(409, 'Ô đang giữ chỗ hoặc có xe đỗ.');
+  const bookings = await client.query('SELECT 1 FROM reservations WHERE slot_id=$1 LIMIT 1', [slotId]);
+  if (bookings.rowCount) throw new PartnerError(409, 'Ô đã có lịch sử đặt chỗ. Hãy ngừng khai thác để giữ lịch sử.');
+  await client.query('DELETE FROM slots WHERE id=$1 AND parking_lot_id=$2', [slotId, lotId]);
+  await log(client, manager, lotId, 'slot_deleted', 'slots', slotId, slot, null, 'Xóa ô đỗ ' + slot.code);
+  return slotId;
+}
+
 export async function savePricing(client: PoolClient, manager: string, input: any, recordId?: string) {
   const lotId = id(input.parking_lot_id); await ownLot(client, manager, lotId);
   const before = recordId ? (await client.query(`SELECT ${priceColumns} FROM pricing_rules WHERE id=$1 AND parking_lot_id=$2 FOR UPDATE`, [recordId, lotId])).rows[0] : null;

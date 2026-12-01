@@ -1,7 +1,7 @@
 import { Router, type Response } from 'express';
 import { pool } from '../config/db';
 import { authenticateToken, type AuthRequest } from '../middlewares/auth.middleware';
-import { PartnerError, id, requireManager, loadSnapshot, saveLot, toggleLot, saveSlot, savePricing, cancelHolding, saveProfile, kioskLookup, kioskCheckIn, kioskCheckOut } from './partner.service';
+import { PartnerError, id, requireManager, loadSnapshot, saveLot, toggleLot, saveSlot, deleteSlot, savePricing, cancelHolding, saveProfile, kioskLookup, kioskCheckIn, kioskCheckOut } from './partner.service';
 import type { PoolClient } from 'pg';
 
 const router = Router();
@@ -36,6 +36,7 @@ router.put('/lots/:id', endpoint(false, async (client, manager, req) => ({ id: a
 router.patch('/lots/:id/status', endpoint(false, async (client, manager, req) => ({ id: await toggleLot(client, manager, id(req.params.id), req.body) })));
 router.post('/slots', endpoint(false, async (client, manager, req) => ({ id: await saveSlot(client, manager, req.body) })));
 router.put('/slots/:id', endpoint(false, async (client, manager, req) => ({ id: await saveSlot(client, manager, req.body, id(req.params.id)) })));
+router.delete('/slots/:id', endpoint(false, async (client, manager, req) => ({ id: await deleteSlot(client, manager, req.body, id(req.params.id)) })));
 router.post('/pricing', endpoint(false, async (client, manager, req) => ({ id: await savePricing(client, manager, req.body) })));
 router.put('/pricing/:id', endpoint(false, async (client, manager, req) => ({ id: await savePricing(client, manager, req.body, id(req.params.id)) })));
 router.post('/reservations/:id/cancel', endpoint(false, async (client, manager, req) => ({ id: await cancelHolding(client, manager, id(req.params.id), req.body) })));

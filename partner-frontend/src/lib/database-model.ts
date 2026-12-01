@@ -31,7 +31,7 @@ export const labels: Record<string, string> = { pending: 'Chờ duyệt', active
 const actionNames: Record<string, string> = {
   HOLD_SPOT: 'Giữ chỗ', AUTO_CANCEL_HOLD_EXPIRED: 'Tự hủy giữ chỗ quá hạn', AUTO_FORFEIT_ARRIVAL_EXPIRED: 'Mất cọc do quá hạn đến bãi',
   CHECK_IN: 'Xác nhận vào bãi', CHECK_OUT: 'Xác nhận ra bãi', PROFILE_UPDATED: 'Cập nhật hồ sơ', APPROVE_LOT: 'Duyệt bãi',
-  UPDATE_SLOT: 'Cập nhật ô', CANCEL_RESERVATION: 'Hủy đặt chỗ', PAYMENT_SUCCESS: 'Thanh toán thành công', REFUND: 'Hoàn tiền',
+  UPDATE_SLOT: 'Cập nhật ô', slot_deleted: 'Xóa ô đỗ', CANCEL_RESERVATION: 'Hủy đặt chỗ', PAYMENT_SUCCESS: 'Thanh toán thành công', REFUND: 'Hoàn tiền',
 };
 const entityNames: Record<string, string> = {
   reservation: 'Đặt chỗ', reservations: 'Đặt chỗ', parking_lots: 'Bãi đỗ', slots: 'Ô đỗ', pricing_rules: 'Bảng giá',

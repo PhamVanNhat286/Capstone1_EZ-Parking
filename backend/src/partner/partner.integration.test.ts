@@ -101,6 +101,41 @@ test('slot writes persist, reject duplicates, protect bookings and detect stale 
   assert.equal((await json(`/partner/slots/${held.id}`, 'PUT', { ...held, expected_updated_at: held.updated_at })).status, 409);
   assert.equal((await pool.query('SELECT code FROM slots WHERE id=$1', [createdSlot])).rows[0].code, 'TEST-02');
 });
+test('deleting an unused slot releases its code and position while preserving bookings and audit history', async () => {
+  const fixture = { parking_lot_id: createdLot, code: 'DELETE-01', row_index: 1, col_index: 0, slot_type: 'standard', status: 'available', is_active: true };
+  const created = await json('/partner/slots', 'POST', fixture);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const slotId = created.body.data.id;
+  const path = '/partner/slots/' + slotId;
+  const data = await snapshot();
+  const slot = data.slots.find((s: any) => s.id === slotId);
+  const input = { parking_lot_id: createdLot, expected_updated_at: slot.updated_at };
+  assert.equal((await json(path, 'DELETE', input, customerToken)).status, 403);
+  assert.equal((await json(path, 'DELETE', { parking_lot_id: createdLot })).status, 400);
+  assert.equal((await json(path, 'DELETE', { ...input, expected_updated_at: '2000-01-01T00:00:00Z' })).status, 409);
+  const foreign = (await pool.query("SELECT id,updated_at FROM slots WHERE parking_lot_id=3 AND code='SB-01'")).rows[0];
+  assert.equal((await json('/partner/slots/' + foreign.id, 'DELETE', { parking_lot_id: '3', expected_updated_at: foreign.updated_at })).status, 403);
+  assert.equal((await json('/partner/slots/' + foreign.id, 'DELETE', input)).status, 404);
+
+  for (const code of ['A-01', 'A-03', 'A-04']) {
+    const protectedSlot = data.slots.find((s: any) => s.parking_lot_id === '1' && s.code === code);
+    const result = await json('/partner/slots/' + protectedSlot.id, 'DELETE', { parking_lot_id: '1', expected_updated_at: protectedSlot.updated_at });
+    assert.equal(result.status, 409);
+  }
+
+  const deleted = await json(path, 'DELETE', input);
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
+  const after = await snapshot();
+  assert.ok(!after.slots.some((s: any) => s.id === slotId));
+  assert.deepEqual(after.reservations, data.reservations);
+  const event = after.audit_logs.find((a: any) => a.action === 'slot_deleted' && a.entity_id === slotId);
+  assert.equal(event.old_value.code, fixture.code);
+  assert.equal(event.new_value, null);
+  assert.equal((await json(path, 'DELETE', input)).status, 404);
+  const replacement = await json('/partner/slots', 'POST', fixture);
+  assert.equal(replacement.status, 200, JSON.stringify(replacement.body));
+  assert.notEqual(replacement.body.data.id, slotId);
+});
 test('pricing validation preserves booked amounts and SQL dates', async () => {
   const input = { parking_lot_id: createdLot, name: 'Test price', start_time: '22:00', end_time: '06:00', hourly_rate: 25000, surcharge: 5000, effective_from: '2026-01-01', effective_to: '2026-12-31' };
   assert.equal((await json('/partner/pricing', 'POST', { ...input, effective_to: '2025-01-01' })).status, 400);
