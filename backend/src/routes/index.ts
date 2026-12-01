@@ -11,6 +11,7 @@ import chatRoutes from "./chat.routes";
 import refundRoutes from "./refund.routes";
 import walletRoutes from "./wallet.routes";
 import bankAccountRoutes from "./bank-account.routes";
+import partnerRoutes from "../partner/partner.routes";
 
 const router = Router();
 
@@ -53,5 +54,6 @@ router.use("/chat", chatRoutes);
 router.use("/refunds", refundRoutes);
 router.use("/wallet", walletRoutes);
 router.use("/bank-accounts", bankAccountRoutes);
+router.use("/partner", partnerRoutes);
 
 export default router;

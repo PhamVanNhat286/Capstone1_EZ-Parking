@@ -78,28 +78,28 @@ INSERT INTO slots (parking_lot_id, code, row_index, col_index, slot_type, status
 (1, 'A-01', 0, 0, 'standard', 'available', true),
 (1, 'A-02', 0, 1, 'standard', 'available', true),
 (1, 'A-03', 0, 2, 'standard', 'holding', true),
-(1, 'A-04', 0, 3, 'large', 'occupied', true),
+(1, 'A-04', 0, 3, 'large', 'holding', true),
 (1, 'A-05', 0, 4, 'ev_charging', 'available', true),
 
 -- Hang 1 (A06 -> A10)
 (1, 'A-06', 1, 0, 'standard', 'available', true),
 (1, 'A-07', 1, 1, 'large', 'available', true),
-(1, 'A-08', 1, 2, 'standard', 'occupied', true),
+(1, 'A-08', 1, 2, 'standard', 'available', true),
 (1, 'A-09', 1, 3, 'standard', 'available', true),
-(1, 'A-10', 1, 4, 'ev_charging', 'occupied', true),
+(1, 'A-10', 1, 4, 'ev_charging', 'available', true),
 
 -- Hang 2 (B01 -> B05)
 (1, 'B-01', 2, 0, 'standard', 'available', true),
 (1, 'B-02', 2, 1, 'standard', 'available', true),
 (1, 'B-03', 2, 2, 'large', 'available', true),
-(1, 'B-04', 2, 3, 'standard', 'holding', true),
+(1, 'B-04', 2, 3, 'standard', 'available', true),
 (1, 'B-05', 2, 4, 'ev_charging', 'available', true),
 
 -- Hang 3 (B06 -> B10)
 (1, 'B-06', 3, 0, 'disabled', 'available', true),
 (1, 'B-07', 3, 1, 'standard', 'available', true),
 (1, 'B-08', 3, 2, 'standard', 'available', true),
-(1, 'B-09', 3, 3, 'large', 'occupied', true),
+(1, 'B-09', 3, 3, 'large', 'available', true),
 (1, 'B-10', 3, 4, 'standard', 'available', true);
 
 -- Slots cho Bai Cau Rong
@@ -113,12 +113,12 @@ INSERT INTO slots (parking_lot_id, code, row_index, col_index, slot_type, status
 (2, 'CR-07', 1, 1, 'large', 'available', true),
 (2, 'CR-08', 1, 2, 'large', 'available', true),
 (2, 'CR-09', 1, 3, 'large', 'available', true),
-(2, 'CR-10', 1, 4, 'standard', 'occupied', true),
-(2, 'CR-11', 2, 0, 'standard', 'occupied', true),
-(2, 'CR-12', 2, 1, 'large', 'occupied', true),
-(2, 'CR-13', 2, 2, 'standard', 'occupied', true),
-(2, 'CR-14', 2, 3, 'standard', 'holding', true),
-(2, 'CR-15', 2, 4, 'large', 'occupied', true);
+(2, 'CR-10', 1, 4, 'standard', 'available', true),
+(2, 'CR-11', 2, 0, 'standard', 'available', true),
+(2, 'CR-12', 2, 1, 'large', 'available', true),
+(2, 'CR-13', 2, 2, 'standard', 'available', true),
+(2, 'CR-14', 2, 3, 'standard', 'available', true),
+(2, 'CR-15', 2, 4, 'large', 'available', true);
 
 -- Slots cho San bay Da Nang T1
 INSERT INTO slots (parking_lot_id, code, row_index, col_index, slot_type, status, is_active) VALUES
@@ -131,17 +131,17 @@ INSERT INTO slots (parking_lot_id, code, row_index, col_index, slot_type, status
 (3, 'SB-07', 1, 1, 'large', 'available', true),
 (3, 'SB-08', 1, 2, 'large', 'available', true),
 (3, 'SB-09', 1, 3, 'large', 'available', true),
-(3, 'SB-10', 1, 4, 'standard', 'occupied', true),
+(3, 'SB-10', 1, 4, 'standard', 'available', true),
 (3, 'SB-11', 2, 0, 'ev_charging', 'available', true),
 (3, 'SB-12', 2, 1, 'ev_charging', 'available', true),
 (3, 'SB-13', 2, 2, 'standard', 'available', true),
 (3, 'SB-14', 2, 3, 'standard', 'available', true),
-(3, 'SB-15', 2, 4, 'large', 'occupied', true),
+(3, 'SB-15', 2, 4, 'large', 'available', true),
 (3, 'SB-16', 3, 0, 'standard', 'available', true),
 (3, 'SB-17', 3, 1, 'standard', 'available', true),
 (3, 'SB-18', 3, 2, 'standard', 'available', true),
-(3, 'SB-19', 3, 3, 'ev_charging', 'occupied', true),
-(3, 'SB-20', 3, 4, 'standard', 'holding', true);
+(3, 'SB-19', 3, 3, 'ev_charging', 'available', true),
+(3, 'SB-20', 3, 4, 'standard', 'available', true);
 
 -- =============================================================
 -- 5. BANG GIA THEO GIO (PRICING_RULES)
@@ -240,7 +240,7 @@ SELECT setval('reservations_id_seq', (SELECT MAX(id) FROM reservations));
 -- =============================================================
 INSERT INTO audit_logs (user_id, parking_lot_id, action, entity_type, entity_id, note) VALUES
 (1, 1, 'APPROVE_LOT', 'parking_lots', 1, 'Admin duyet mo bai Hai Chau A'),
-(2, 1, 'UPDATE_SLOT', 'slots', 4, 'Quan ly danh dau o A-04 thanh occupied');
+(2, 1, 'UPDATE_SLOT', 'slots', 4, 'Quan ly giu o A-04 cho don da coc');
 
 -- Trang thai o phai khop voi luot do thuc te, khong giu mau do/vang mau khi chua co xe hoac don hieu luc.
 UPDATE slots s SET status='available'
