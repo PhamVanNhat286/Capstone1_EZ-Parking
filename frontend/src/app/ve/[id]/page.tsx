@@ -130,7 +130,7 @@ export default function TicketPage() {
   const vehicles = useStore((s) => s.vehicles);
   const markExpired = useStore((s) => s.markExpired);
   const cancelBooking = useStore((s) => s.cancelBooking);
-  const updateWalletBalance = useStore((s) => s.updateWalletBalance);
+  const setWalletBalance = useStore((s) => s.setWalletBalance);
   const addToast = useStore((s) => s.addToast);
   const isDemo = useStore((s) => s.isDemo);
 
@@ -264,7 +264,8 @@ export default function TicketPage() {
     try {
       const result = await requestOccupiedSlotRefundApi(reservationKey, user?.token);
       if (!result.success) { addToast(result.message || "Không gửi được yêu cầu hoàn cọc", "error"); return; }
-      addToast("Đã gửi yêu cầu hoàn cọc. Tiền chưa được chuyển tự động; nhân viên sẽ đối soát.", "info");
+      if (result.data) setWalletBalance(Number(result.data.wallet_balance));
+      addToast("Đã hoàn cọc vào Ví EZ-Space.", "success");
       useStore.getState().releaseSpot();
       router.replace("/lich-su");
     } catch { addToast("Không kết nối được máy chủ để yêu cầu hoàn cọc", "error"); }
@@ -356,7 +357,7 @@ export default function TicketPage() {
   const isForfeited = booking.status === "forfeited";
   const refundPending = "refundPending" in booking && Boolean(booking.refundPending);
   const isCancelledWithoutDeposit = booking.status === "cancelled" && !refundPending;
-  const refundDestination = "cancelReason" in booking && String(booking.cancelReason || "").includes("Ví EZ-Space") ? " về Ví EZ-Space" : "";
+  const refundDestination = " vào Ví EZ-Space";
   const remaining =
     booking.status === "paid" ? Math.max(0, Math.ceil(((booking.arrivalExpiresAt || 0) - now) / 1000)) : 0;
   const qrPayload =
@@ -405,19 +406,18 @@ export default function TicketPage() {
   const handleCancelBooking = async () => {
     try {
       const resId = dbBooking?.id || booking?.backendId || booking?.id;
-      if (resId) {
-        const cancelRes = await cancelReservationApi(resId, user?.token);
-        if (cancelRes && cancelRes.success) {
-          if (cancelRes.data?.refunded) {
-            const refundAmt = Number(cancelRes.data.refund_amount || 50000);
-            updateWalletBalance(refundAmt);
-            addToast(`Đã hủy vé thành công! Tiền cọc ${refundAmt.toLocaleString("vi-VN")}đ đã được hoàn vào Ví EZ-Space của bạn.`, "success");
-          } else {
-            addToast(cancelRes.message || "Đã hủy đơn đặt chỗ thành công.", "info");
-          }
+      if (!resId) throw new Error("Không tìm thấy mã vé để hủy. Vui lòng tải lại trang.");
+      const cancelRes = await cancelReservationApi(resId, user?.token);
+      if (cancelRes?.success) {
+        if (cancelRes.data?.refunded) {
+          const refundAmt = Number(cancelRes.data.refund_amount || 50000);
+          setWalletBalance(Number(cancelRes.data.wallet_balance));
+          addToast(`Đã hủy vé và hoàn ${refundAmt.toLocaleString("vi-VN")}đ vào Ví EZ-Space.`, "success");
         } else {
-          throw new Error(cancelRes?.message || "Không hủy được vé trên máy chủ.");
+          addToast(cancelRes.message || "Đã hủy đơn đặt chỗ thành công.", "info");
         }
+      } else {
+        throw new Error(cancelRes?.message || "Không hủy được vé trên máy chủ.");
       }
       if (activeBooking?.id === booking.id) cancelBooking();
       setShowCancel(false);
@@ -511,7 +511,7 @@ export default function TicketPage() {
         </button>
         <div className="text-center">
           <h1 className="font-extrabold text-base">{isForfeited ? "Chi tiết vé quá hạn" : isRefunded || refundPending || isCancelledWithoutDeposit ? "Chi tiết vé đã hủy" : "Vé vào bãi"}</h1>
-          <p className="text-[11px] text-slate-500">{isForfeited ? "Vé hết hiệu lực và tiền cọc đã bị khấu trừ" : isRefunded ? "Tiền cọc đã được hoàn" : refundPending ? "Yêu cầu hoàn cọc đang xử lý" : isCancelledWithoutDeposit ? "Lượt giữ chỗ đã hủy" : "Đưa mã QR cho nhân viên quét tại cổng"}</p>
+          <p className="text-[11px] text-slate-500">{isForfeited ? "Vé hết hiệu lực và tiền cọc đã bị khấu trừ" : isRefunded ? "Cọc đã được hoàn vào Ví EZ-Space" : refundPending ? "Yêu cầu hoàn cọc đang xử lý" : isCancelledWithoutDeposit ? "Lượt giữ chỗ đã hủy" : "Đưa mã QR cho nhân viên quét tại cổng"}</p>
         </div>
         <button
           aria-label="Trợ giúp"
@@ -738,8 +738,8 @@ export default function TicketPage() {
               <p className="text-slate-700">Bãi có ô cùng loại và cùng mức giá. Chọn ô mới để cập nhật vé trước khi quét vào:</p>
               <div className="flex flex-wrap gap-2">{relocation.options.map((slot) => <button key={slot.id} type="button" disabled={moving} onClick={() => void moveToSlot(slot)} className="rounded-xl bg-blue-600 px-4 py-2 text-white font-bold disabled:opacity-50">Đồng ý chuyển sang {slot.code}</button>)}</div>
             </> : <>
-              <p className="text-slate-700">Hiện không có ô tương đương. Gửi yêu cầu hoàn cọc ngay, không cần chờ ô cũ.</p>
-              <button type="button" disabled={moving} onClick={() => void requestRefund()} className="rounded-xl bg-rose-600 px-4 py-2 text-white font-bold disabled:opacity-50">Yêu cầu hoàn cọc</button>
+              <p className="text-slate-700">Hiện không có ô tương đương. Bạn có thể hủy vé và nhận lại cọc trong Ví EZ-Space.</p>
+              <button type="button" disabled={moving} onClick={() => void requestRefund()} className="rounded-xl bg-rose-600 px-4 py-2 text-white font-bold disabled:opacity-50">Hoàn cọc vào ví</button>
               <p className="text-xs text-rose-700">Hệ thống ghi yêu cầu để nhân viên đối soát; tiền chưa được hoàn tự động.</p>
             </>}
           </section>
@@ -836,7 +836,7 @@ export default function TicketPage() {
                 <span className="text-base font-extrabold text-emerald-600">50.000đ</span>
               </div>
               <p className="text-[11px] text-emerald-700">
-                Tiền cọc sẽ được hoàn tức thì vào <strong>Ví EZ-Space</strong> của bạn. Bạn có thể rút về tài khoản ngân hàng liên kết hoặc dùng để đặt chỗ lần sau.
+                Tiền cọc sẽ được hoàn vào <strong>Ví EZ-Space</strong> để dùng cho lần đặt chỗ tiếp theo.
               </p>
             </div>
             <p className="text-xs text-slate-500">

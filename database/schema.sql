@@ -65,6 +65,7 @@ CREATE TYPE reservation_status AS ENUM (
 CREATE TYPE payment_provider AS ENUM (
     'vnpay',
     'bank',
+    'wallet',
     'momo',
     'card'
 );
@@ -255,6 +256,7 @@ COMMENT ON COLUMN reservations.arrival_expires_at IS 'Han den bai sau khi da tra
 
 -- Performance indexes cho Booking Engine
 CREATE INDEX idx_reservations_slot_status     ON reservations (slot_id, status);
+CREATE INDEX idx_reservations_vehicle_status  ON reservations (vehicle_id, status);
 CREATE INDEX idx_reservations_user            ON reservations (user_id);
 CREATE INDEX idx_reservations_lot             ON reservations (parking_lot_id);
 CREATE INDEX idx_reservations_hold_expires    ON reservations (hold_expires_at) WHERE status = 'holding';
@@ -406,6 +408,18 @@ CREATE TABLE IF NOT EXISTS wallet_transactions (
 
 COMMENT ON TABLE wallet_transactions IS 'Lich su bien dong so du vi dien tu EZ-Space (Hoan coc tu dong, rut ve tai khoan ngan hang).';
 CREATE INDEX IF NOT EXISTS idx_wallet_transactions_user ON wallet_transactions (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS vnpay_wallet_topups (
+  txn_ref VARCHAR(24) PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id),
+  amount_vnd INTEGER NOT NULL CHECK (amount_vnd > 0),
+  status VARCHAR(16) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'success', 'failed')),
+  transaction_no VARCHAR(100),
+  bank_code VARCHAR(30),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  confirmed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_vnpay_wallet_topups_user ON vnpay_wallet_topups (user_id, created_at DESC);
 
 -- =============================================================
 -- 6. AUTO updated_at TRIGGER

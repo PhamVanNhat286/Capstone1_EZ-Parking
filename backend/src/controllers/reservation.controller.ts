@@ -3,6 +3,7 @@ import { pool, query } from "../config/db";
 import { AuthRequest } from "../middlewares/auth.middleware";
 import { arrivalDeadline } from "../config/booking-policy";
 import { parkingHourlyRate } from "../config/parking-pricing";
+import { creditDemoRefund } from "../payment/demo-refund";
 
 const SLUG_TO_ID: Record<string, number> = {
   "hai-chau-a": 1,
@@ -19,6 +20,11 @@ const resolveLotId = (rawId: string | number | undefined): number => {
 
 // POST /api/reservations/hold - Giữ ô đỗ chống trùng đặt chỗ (Atomic Update)
 export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> => {
+  const userId = req.user?.id;
+  if (!userId) {
+    res.status(401).json({ success: false, message: "Vui lòng đăng nhập để đặt chỗ." });
+    return;
+  }
   const client = await pool.connect();
   try {
     const {
@@ -32,7 +38,11 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
     } = req.body;
 
     const lotId = resolveLotId(parking_lot_id);
-    const userId = req.user?.id || req.body.user_id || 3; // Fallback user 3 (Nguyen Van A)
+    const selectedVehicleId = Number(vehicle_id);
+    if (!Number.isSafeInteger(selectedVehicleId) || selectedVehicleId <= 0) {
+      res.status(400).json({ success: false, message: "Vui lòng chọn một xe thuộc tài khoản của bạn." });
+      return;
+    }
     const sTime = start_time ? new Date(start_time) : new Date();
     const eTime = expected_end_time
       ? new Date(expected_end_time)
@@ -80,6 +90,35 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
     // Bắt đầu Database Transaction
     await client.query("BEGIN");
 
+    // Khóa xe trước khi kiểm tra lịch. Hai yêu cầu giữ hai ô khác nhau cho cùng
+    // một xe sẽ được xử lý lần lượt, nên không thể cùng vượt qua bước kiểm tra.
+    const vehicleRes = await client.query(
+      "SELECT id FROM vehicles WHERE id=$1 AND user_id=$2 FOR UPDATE",
+      [selectedVehicleId, userId]
+    );
+    if (!vehicleRes.rowCount) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ success: false, message: "Xe không thuộc tài khoản của bạn. Vui lòng chọn lại xe." });
+      return;
+    }
+
+    const vehicleOverlap = await client.query(`
+      SELECT id FROM reservations
+      WHERE vehicle_id=$1 AND status IN ('holding', 'paid', 'entered')
+        AND (status <> 'holding' OR hold_expires_at > NOW())
+        AND (status = 'entered' OR (start_time < $3::timestamptz AND expected_end_time > $2::timestamptz))
+      LIMIT 1
+    `, [selectedVehicleId, sTime, eTime]);
+    if (vehicleOverlap.rowCount) {
+      await client.query("ROLLBACK");
+      res.status(409).json({
+        success: false,
+        code: "VEHICLE_TIME_CONFLICT",
+        message: "Xe này đã có lịch đỗ trong khoảng giờ đã chọn. Vui lòng chọn giờ khác hoặc xe khác.",
+      });
+      return;
+    }
+
     // Khóa dòng ô đỗ trước khi kiểm tra khoảng thời gian để hai khách không thể đặt trùng.
     const slotRes = await client.query(
       "SELECT id, code, slot_type, status FROM slots WHERE id=$1 AND parking_lot_id=$2 AND is_active=TRUE FOR UPDATE",
@@ -123,16 +162,6 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
     const hourlyRate = parkingHourlyRate(lotId, sTime, baseRate);
     const depositAmount = 50000; // Tiền đặt cọc chuẩn 50.000đ
 
-    // Xác định vehicle_id
-    let finalVehicleId = vehicle_id;
-    if (!finalVehicleId) {
-      const vRes = await client.query(
-        "SELECT id FROM vehicles WHERE user_id = $1 ORDER BY is_default DESC, id ASC LIMIT 1",
-        [userId]
-      );
-      finalVehicleId = vRes.rows[0]?.id || 1;
-    }
-
     // Tính thời gian hết hạn giữ chỗ (hold_expires_at)
     const holdSeconds = Math.max(10, Math.round(Number(hold_duration_minutes) * 60));
     const holdExpiresAt = new Date(Date.now() + holdSeconds * 1000);
@@ -161,7 +190,7 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
       userId,
       lotId,
       targetSlotId,
-      finalVehicleId,
+      selectedVehicleId,
       sTime,
       eTime,
       holdExpiresAt,
@@ -207,7 +236,7 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
   }
 };
 
-// POST /api/reservations/:id/cancel - Hủy đặt chỗ (Nếu đã trả cọc thì hoàn cọc 100% vào Ví EZ-Space)
+// POST /api/reservations/:id/cancel - Hủy vé và cộng cọc mô phỏng vào ví ứng dụng
 export const cancelReservation = async (req: AuthRequest, res: Response): Promise<void> => {
   const client = await pool.connect();
   try {
@@ -217,7 +246,7 @@ export const cancelReservation = async (req: AuthRequest, res: Response): Promis
       res.status(404).json({ success: false, message: "Mã đơn đặt chỗ không hợp lệ" });
       return;
     }
-    const userId = req.user?.id || req.body?.user_id;
+    const userId = req.user?.id;
 
     await client.query("BEGIN");
 
@@ -239,7 +268,7 @@ export const cancelReservation = async (req: AuthRequest, res: Response): Promis
     const reservation = resRes.rows[0];
 
     // Chỉ chủ đơn hoặc admin mới được hủy (nếu có userId)
-    if (userId && reservation.user_id && Number(userId) !== Number(reservation.user_id) && req.user?.role !== "admin") {
+    if (!userId || Number(userId) !== Number(reservation.user_id)) {
       await client.query("ROLLBACK");
       res.status(403).json({ success: false, message: "Bạn không có quyền hủy đơn đặt chỗ này" });
       return;
@@ -283,52 +312,51 @@ export const cancelReservation = async (req: AuthRequest, res: Response): Promis
 
     // TRƯỜNG HỢP 2: Đã thanh toán cọc (status === 'paid')
     if (reservation.status === "paid") {
-      // 1. Cập nhật reservation sang 'refunded'
+      if (reservation.arrival_expires_at && new Date(reservation.arrival_expires_at).getTime() <= now.getTime()) {
+        await client.query("ROLLBACK");
+        res.status(409).json({ success: false, message: "Vé đã quá hạn đến bãi, không thể hủy để hoàn cọc." });
+        return;
+      }
+      const depositPayment = await client.query(
+        `SELECT provider FROM payments WHERE reservation_id=$1 AND payment_type='deposit' AND status='success'
+         ORDER BY id DESC LIMIT 1`, [reservationId]
+      );
+      if (!depositPayment.rowCount) {
+        await client.query("ROLLBACK");
+        res.status(409).json({ success: false, message: "Không tìm thấy giao dịch cọc của vé để xử lý hoàn cọc." });
+        return;
+      }
+
+      // Trạng thái vé và số dư demo được cập nhật trong cùng giao dịch.
       await client.query(
-        "UPDATE reservations SET status = 'refunded', cancel_reason = 'Khách hủy hợp lệ; đã hoàn cọc vào Ví EZ-Space', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1",
+        "UPDATE reservations SET status = 'refunded', cancel_reason = 'Khách hủy hợp lệ; hoàn cọc vào Ví EZ-Space', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1",
         [reservationId]
       );
 
       // 2. Giải phóng ô đỗ về 'available'
       await client.query(
-        "UPDATE slots SET status = 'available', updated_at = NOW() WHERE id = $1",
+        "UPDATE slots SET status = 'available', updated_at = NOW() WHERE id = $1 AND status = 'holding'",
         [reservation.slot_id]
       );
 
-      // 3. Cộng tiền cọc vào Ví EZ-Space của user
-      const userUpdateRes = await client.query(
-        "UPDATE users SET wallet_balance = wallet_balance + $1, updated_at = NOW() WHERE id = $2 RETURNING wallet_balance",
-        [depositAmount, reservation.user_id]
-      );
-      const newWalletBalance = Number(userUpdateRes.rows[0]?.wallet_balance || depositAmount);
-
-      // 4. Ghi nhận giao dịch ví (type: 'REFUND')
-      const desc = `Hoàn tiền cọc đơn #${reservationId} (${reservation.lot_name} - Ô ${reservation.slot_code})`;
-      await client.query(
-        `INSERT INTO wallet_transactions (user_id, amount, type, status, description)
-         VALUES ($1, $2, 'REFUND', 'success', $3)`,
-        [reservation.user_id, depositAmount, desc]
-      );
-
-      // 5. Ghi nhận bản ghi thanh toán hoàn tiền
-      await client.query(
-        `INSERT INTO payments (reservation_id, provider, transaction_ref, payment_type, amount, status, paid_at)
-         VALUES ($1, 'bank', $2, 'refund', $3, 'success', NOW())`,
-        [reservationId, `REFUND-WALLET-${reservationId}`, depositAmount]
-      );
+      const newWalletBalance = await creditDemoRefund(client, {
+        reservationId, userId: Number(reservation.user_id), amount: depositAmount,
+        provider: depositPayment.rows[0].provider,
+        description: `Hoàn cọc vé #${reservationId} (${reservation.lot_name} - ô ${reservation.slot_code})`,
+      });
 
       // 6. Ghi audit log
       await client.query(
         `INSERT INTO audit_logs (user_id, parking_lot_id, action, entity_type, entity_id, note)
          VALUES ($1, $2, 'REFUND_DEPOSIT_TO_WALLET', 'reservation', $3, $4)`,
-        [reservation.user_id, reservation.parking_lot_id, reservationId, `Hoàn ${depositAmount.toLocaleString("vi-VN")}đ vào Ví EZ-Space`]
+        [reservation.user_id, reservation.parking_lot_id, reservationId, `Cộng ${depositAmount.toLocaleString("vi-VN")}đ vào ví demo; không chuyển khoản ngân hàng`]
       );
 
       await client.query("COMMIT");
 
       res.json({
         success: true,
-        message: `Đã hủy vé thành công! Tiền cọc ${depositAmount.toLocaleString("vi-VN")}đ đã được hoàn vào Ví EZ-Space của bạn.`,
+        message: `Đã hủy vé và hoàn ${depositAmount.toLocaleString("vi-VN")}đ vào Ví EZ-Space.`,
         data: {
           reservation_id: reservationId,
           refunded: true,
@@ -367,7 +395,11 @@ export const payDeposit = async (req: AuthRequest, res: Response): Promise<void>
       res.status(404).json({ success: false, message: "Mã đơn đặt chỗ không hợp lệ" });
       return;
     }
-    const { provider = "vnpay", transaction_ref = `TX-${Date.now()}` } = req.body;
+    const { provider = "wallet", transaction_ref = `TX-${Date.now()}` } = req.body;
+    if (provider !== "wallet") {
+      res.status(400).json({ success: false, message: "Phương thức này phải được xác nhận qua cổng thanh toán." });
+      return;
+    }
 
     await client.query("BEGIN");
 
@@ -383,6 +415,11 @@ export const payDeposit = async (req: AuthRequest, res: Response): Promise<void>
     }
 
     const reservation = resRes.rows[0];
+    if (!req.user?.id || Number(reservation.user_id) !== Number(req.user.id)) {
+      await client.query("ROLLBACK");
+      res.status(403).json({ success: false, message: "Bạn không có quyền thanh toán vé này." });
+      return;
+    }
     if (reservation.status !== "holding" || new Date(reservation.hold_expires_at).getTime() <= Date.now()) {
       await client.query("ROLLBACK");
       res.status(400).json({
@@ -458,7 +495,8 @@ export const payDeposit = async (req: AuthRequest, res: Response): Promise<void>
 // GET /api/reservations/active - Lấy thông tin giữ chỗ đang hoạt động
 export const getActiveReservation = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const userId = req.user?.id || req.query.user_id || 3;
+    const userId = req.user?.id;
+    if (!userId) { res.status(401).json({ success: false, message: "Vui lòng đăng nhập." }); return; }
     const sql = `
       SELECT 
         r.id,
@@ -503,7 +541,8 @@ export const getActiveReservation = async (req: AuthRequest, res: Response): Pro
 // GET /api/reservations - Lấy danh sách lịch sử đặt chỗ của người dùng
 export const getMyReservations = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const userId = req.user?.id || req.query.user_id || 3;
+    const userId = req.user?.id;
+    if (!userId) { res.status(401).json({ success: false, message: "Vui lòng đăng nhập." }); return; }
     const { status, limit = 50, offset = 0 } = req.query;
 
     let filterStatus = "";

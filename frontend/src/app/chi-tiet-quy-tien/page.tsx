@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -12,19 +12,31 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 import { useStore } from "@/store";
-import { getWalletApi, topupWalletApi } from "@/lib/api";
+import { getWalletApi, getWalletTopupStatusApi, topupWalletApi } from "@/lib/api";
+
+function transactionTitle(tx: { description?: string; type?: string }) {
+  const description = String(tx.description || tx.type || "Giao dịch ví")
+    .replace(/\s*\(\s*\+[\d.,]+\s*[đ₫]?\s*\)/gi, "")
+    .trim();
+  if (/^Nạp số dư demo\s*\(không phải tiền thật\)$/i.test(description)) {
+    return "Nạp tiền vào Ví EZ-Space";
+  }
+  return description;
+}
 
 export default function WalletDetailsPage() {
   const router = useRouter();
   const user = useStore((s) => s.user);
   const walletBalance = useStore((s) => s.walletBalance);
   const setWalletBalance = useStore((s) => s.setWalletBalance);
-  const updateWalletBalance = useStore((s) => s.updateWalletBalance);
   const addToast = useStore((s) => s.addToast);
 
   const [transactions, setTransactions] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isTopupLoading, setIsTopupLoading] = useState(false);
+  const [topupAmount, setTopupAmount] = useState("50000");
+  const handledAttempt = useRef<string | null>(null);
+  const returnGuardInstalled = useRef(false);
 
   const loadWalletData = useCallback(async () => {
     const token =
@@ -52,32 +64,62 @@ export default function WalletDetailsPage() {
     loadWalletData();
   }, [loadWalletData]);
 
-  const handleDemoTopup = async (amt = 50000) => {
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has("topup") && !returnGuardInstalled.current) return;
+    if (!returnGuardInstalled.current) {
+      returnGuardInstalled.current = true;
+      // Giữ một bước lịch sử trong ứng dụng để nút Back không mở lại VNPay.
+      window.history.pushState({ ...window.history.state, walletReturn: true }, "", window.location.href);
+    }
+    const returnToProfile = () => window.location.replace("/ho-so");
+    window.addEventListener("popstate", returnToProfile);
+    return () => window.removeEventListener("popstate", returnToProfile);
+  }, []);
+
+  useEffect(() => {
+    const attempt = new URLSearchParams(window.location.search).get("topup");
+    if (!attempt || handledAttempt.current === attempt) return;
+    const token = user?.token || localStorage.getItem("ezspace_token");
+    if (!token) return;
+    handledAttempt.current = attempt;
+    void getWalletTopupStatusApi(token, attempt).then((result) => {
+      if (!result?.success) {
+        addToast("Không xác minh được giao dịch nạp ví.", "error");
+      } else if (result.data?.status === "success") {
+        addToast("Nạp tiền vào Ví EZ-Space thành công.", "success");
+        void loadWalletData();
+      } else if (result.data?.status === "failed") {
+        addToast("Giao dịch nạp ví không thành công.", "error");
+      } else {
+        addToast("Giao dịch đang chờ xác nhận. Vui lòng làm mới để kiểm tra.", "info");
+      }
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }).catch(() => addToast("Không kiểm tra được giao dịch nạp ví.", "error"));
+  }, [user?.token, addToast, loadWalletData]);
+
+  const handleTopup = async () => {
+    const amt = Number(topupAmount);
+    if (!Number.isSafeInteger(amt) || amt < 10000 || amt > 10000000) {
+      addToast("Số tiền nạp phải từ 10.000đ đến 10.000.000đ.", "error");
+      return;
+    }
     const token =
       user?.token ||
       (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
     if (!token) {
-      updateWalletBalance(amt);
-      addToast(`Đã nạp demo +${amt.toLocaleString("vi-VN")}đ vào ví!`, "success");
+      addToast("Vui lòng đăng nhập để nạp tiền vào ví.", "error");
       return;
     }
     setIsTopupLoading(true);
     try {
       const res = await topupWalletApi(token, amt);
-      if (res && res.success) {
-        setWalletBalance(res.data?.balance ?? walletBalance + amt);
-        addToast(
-          res.message || `Đã nạp thành công +${amt.toLocaleString("vi-VN")}đ vào ví!`,
-          "success"
-        );
-        await loadWalletData();
+      if (res?.success && typeof res.paymentUrl === "string") {
+        window.location.assign(res.paymentUrl);
       } else {
-        updateWalletBalance(amt);
-        addToast(`Đã nạp demo +${amt.toLocaleString("vi-VN")}đ vào ví!`, "success");
+        addToast(res?.message || "Không nạp được tiền vào ví. Vui lòng thử lại.", "error");
       }
     } catch {
-      updateWalletBalance(amt);
-      addToast(`Đã nạp demo +${amt.toLocaleString("vi-VN")}đ vào ví!`, "success");
+      addToast("Không kết nối được máy chủ. Vui lòng thử lại.", "error");
     } finally {
       setIsTopupLoading(false);
     }
@@ -90,7 +132,7 @@ export default function WalletDetailsPage() {
         <div className="flex items-center space-x-2.5">
           <button
             type="button"
-            onClick={() => router.back()}
+            onClick={() => router.replace("/ho-so")}
             className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 transition flex items-center justify-center text-slate-700 cursor-pointer"
             aria-label="Quay lại"
           >
@@ -125,22 +167,31 @@ export default function WalletDetailsPage() {
         <section className="p-4 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between gap-3">
           <div>
             <span className="text-[11px] font-semibold text-slate-500 block">
-              Số dư tài khoản
+              Số dư Ví EZ-Space
             </span>
             <span className="text-xl font-black text-slate-900 tracking-tight">
               {walletBalance.toLocaleString("vi-VN")}đ
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => handleDemoTopup(50000)}
-            disabled={isTopupLoading}
-            className="px-3.5 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-bold border border-slate-200 active:scale-95 transition-all cursor-pointer disabled:opacity-60 flex items-center space-x-1 shrink-0"
-            title="Nạp tiền thử nghiệm 50k"
-          >
-            <Plus className="w-3.5 h-3.5 text-emerald-600" />
-            <span>+50k Demo</span>
-          </button>
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <h2 className="text-sm font-bold text-slate-900">Nạp tiền vào ví</h2>
+          <p className="mt-1 text-xs text-slate-500">Chọn số tiền rồi tiếp tục thanh toán qua VNPay.</p>
+          <div className="mt-3 flex gap-2">
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">Số tiền nạp, đơn vị đồng</span>
+              <input type="number" inputMode="numeric" min="10000" max="10000000" step="1000"
+                value={topupAmount} onChange={(event) => setTopupAmount(event.target.value)}
+                className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-blue-500"
+              />
+            </label>
+            <button type="button" onClick={handleTopup} disabled={isTopupLoading}
+              className="flex h-10 shrink-0 items-center gap-1 rounded-xl bg-blue-600 px-4 text-xs font-bold text-white disabled:opacity-60">
+              <Plus size={15} />{isTopupLoading ? "Đang mở..." : "Nạp tiền"}
+            </button>
+          </div>
+          <p className="mt-2 text-[11px] text-slate-400">Tối thiểu 10.000đ, tối đa 10.000.000đ mỗi lần.</p>
         </section>
 
         {/* Danh sách biến động số dư */}
@@ -155,7 +206,7 @@ export default function WalletDetailsPage() {
               Chưa có giao dịch biến động ví nào
             </p>
             <p className="text-[11px] text-slate-400 mt-1">
-              Khi bạn hủy vé hợp lệ, tiền cọc sẽ được hoàn tự động vào đây
+              Khi bạn hủy vé hợp lệ, tiền cọc được hoàn vào Ví EZ-Space.
             </p>
           </div>
         ) : (
@@ -184,7 +235,7 @@ export default function WalletDetailsPage() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-bold text-slate-900 leading-snug">
-                        {String(tx.description || tx.type).replace(/\s*\(\s*\+[\d.,]+\s*[đ₫]?\s*\)/gi, "").trim()}
+                        {transactionTitle(tx)}
                       </p>
                       <p className="text-[10px] text-slate-400 mt-0.5">
                         {new Date(tx.created_at).toLocaleString("vi-VN", {

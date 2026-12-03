@@ -327,11 +327,11 @@ export async function getActiveReservationApi(token?: string) {
 
 
 // ================= RESERVATIONS HISTORY & DETAIL =================
-export async function getReservationsApi(token?: string, status = "all") {
+export async function getReservationsApi(token?: string, status = "all", limit = 50) {
   const headers: Record<string, string> = {};
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`${API_BASE_URL}/reservations?status=${status}`, { headers, cache: "no-store" });
+  const res = await fetch(`${API_BASE_URL}/reservations?status=${status}&limit=${limit}`, { headers, cache: "no-store" });
   return res.json().catch(() => ({ success: false, data: [] }));
 }
 
@@ -364,7 +364,7 @@ export async function requestOccupiedSlotRefundApi(id: string | number, token?: 
   const res = await fetch(`${API_BASE_URL}/reservations/${id}/refund-request`, {
     method: "POST", headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
-  return res.json() as Promise<{ success: boolean; message?: string; data?: { status: string } }>;
+  return res.json() as Promise<{ success: boolean; message?: string; data?: { status: string; refund_amount: number; wallet_balance: number } }>;
 }
 
 export type PendingRefund = { id: number; reservation_id: number; amount: number; provider: string; created_at: string; lot_name: string; slot_code: string; customer_name: string; customer_email: string };
@@ -552,7 +552,7 @@ export async function withdrawWalletApi(
 
 export async function topupWalletApi(token: string, amount = 50000) {
   try {
-    const res = await fetch(`${API_BASE_URL}/wallet/topup`, {
+    const res = await fetch(`${API_BASE_URL}/payment/create-wallet-topup`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -565,6 +565,14 @@ export async function topupWalletApi(token: string, amount = 50000) {
     console.error("Lỗi topupWalletApi:", err);
     return { success: false, message: "Lỗi kết nối máy chủ khi nạp tiền" };
   }
+}
+
+export async function getWalletTopupStatusApi(token: string, attemptId: string) {
+  const res = await fetch(`${API_BASE_URL}/payment/wallet-topup-status/${encodeURIComponent(attemptId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  return res.json();
 }
 
 // ================= BANK ACCOUNTS APIS =================

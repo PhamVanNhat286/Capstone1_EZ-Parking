@@ -43,6 +43,7 @@ export const initDbTables = async () => {
       );
       CREATE INDEX IF NOT EXISTS idx_email_otps_email_purpose ON email_otps (email, purpose);
       ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+      CREATE INDEX IF NOT EXISTS idx_reservations_vehicle_status ON reservations (vehicle_id, status);
 
       -- Đảm bảo bảng parking_sessions và qr_tickets luôn tồn tại cho Kiosk
       CREATE TABLE IF NOT EXISTS parking_sessions (

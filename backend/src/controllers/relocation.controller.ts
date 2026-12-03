@@ -1,6 +1,7 @@
 import { Response } from "express";
 import { pool, query } from "../config/db";
 import { AuthRequest } from "../middlewares/auth.middleware";
+import { creditDemoRefund } from "../payment/demo-refund";
 
 const reservationId = (req: AuthRequest) => {
   const id = Number(String(req.params.id).replace(/^EZ-/i, ""));
@@ -108,16 +109,20 @@ export const requestOccupiedSlotRefund = async (req: AuthRequest, res: Response)
     if (!deposit.rows[0]) {
       await client.query("ROLLBACK"); res.status(409).json({ success: false, message: "Chưa tìm thấy giao dịch cọc để đối soát hoàn tiền" }); return;
     }
-    await client.query(`UPDATE reservations SET status='cancelled', cancel_reason='Ô còn xe; chờ hoàn cọc thủ công',
+    await client.query(`UPDATE reservations SET status='refunded', cancel_reason='Ô còn xe; hoàn cọc vào Ví EZ-Space',
       cancelled_at=NOW(), updated_at=NOW() WHERE id=$1`, [id]);
-    await client.query(`INSERT INTO payments (reservation_id, provider, transaction_ref, payment_type, amount, status)
-      VALUES ($1,$2,$3,'refund',$4,'pending')`,
-      [id, deposit.rows[0].provider, `REFUND-REQUEST-${id}`, deposit.rows[0].amount]);
+    const amount = Number(deposit.rows[0].amount);
+    const walletBalance = await creditDemoRefund(client, {
+      reservationId: id, userId: Number(r.user_id), amount,
+      provider: deposit.rows[0].provider,
+      description: `Hoàn cọc vé #${id} vì ô ${r.slot_code} còn xe`,
+    });
     await client.query(`INSERT INTO audit_logs (user_id, parking_lot_id, action, entity_type, entity_id, note)
       VALUES ($1,$2,'REFUND_REQUEST_OCCUPIED_SLOT','reservation',$3,$4)`,
-      [req.user.id, r.parking_lot_id, id, "Khách đến nhưng ô còn xe, không có ô tương đương; yêu cầu hoàn cọc chờ nhân viên xử lý"]);
+      [req.user.id, r.parking_lot_id, id, "Ô còn xe, không có ô tương đương; đã cộng cọc vào ví demo, không chuyển tiền ngân hàng"]);
     await client.query("COMMIT");
-    res.json({ success: true, data: { status: "pending" }, message: "Đã ghi yêu cầu hoàn cọc. Nhân viên cần đối soát và chuyển tiền; tiền chưa được hoàn tự động." });
+    res.json({ success: true, data: { status: "refunded", refund_amount: amount, wallet_balance: walletBalance },
+      message: "Đã hủy vé và hoàn cọc vào Ví EZ-Space." });
   } catch (error) {
     await client.query("ROLLBACK"); console.error("Refund request error:", error);
     res.status(500).json({ success: false, message: "Không gửi được yêu cầu hoàn cọc" });

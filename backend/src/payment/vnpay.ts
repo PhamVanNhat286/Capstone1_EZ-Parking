@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { query } from '../config/db';
 import { confirmDeposit, getHeldReservation, withPaymentTransaction } from './reservation';
+import { authenticateToken, AuthRequest } from '../middlewares/auth.middleware';
 
 const router = Router();
 function credentials() {
@@ -47,7 +48,26 @@ function verifyReply(values: Record<string, unknown>): boolean {
   return crypto.timingSafeEqual(expected, Buffer.from(hash, 'hex'));
 }
 
-async function recordReply(values: Record<string, unknown>) {
+function paymentUrl(req: Request, ref: string, amount: number, description: string, expiresAt: Date): string {
+  const { tmnCode, secret } = credentials();
+  const backendUrl = (process.env.PUBLIC_BACKEND_URL || 'http://localhost:5000').replace(/\/$/, '');
+  const fields: Record<string, string> = {
+    vnp_Version: '2.1.0', vnp_Command: 'pay', vnp_TmnCode: tmnCode,
+    vnp_Locale: 'vn', vnp_CurrCode: 'VND', vnp_TxnRef: ref,
+    vnp_OrderInfo: description, vnp_OrderType: 'other',
+    vnp_Amount: String(amount * 100),
+    vnp_ReturnUrl: `${backendUrl}/api/payment/vnpay-return`,
+    vnp_IpAddr: customerIp(req),
+    vnp_CreateDate: vnpDate(new Date()),
+    vnp_ExpireDate: vnpDate(expiresAt),
+  };
+  const signed = encodedParams(fields);
+  const hash = crypto.createHmac('sha512', secret).update(signed).digest('hex');
+  const gatewayUrl = process.env.VNP_PAYMENT_URL?.trim() || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html';
+  return `${gatewayUrl}?${signed}&vnp_SecureHash=${hash}`;
+}
+
+export async function recordReply(values: Record<string, unknown>) {
   if (!verifyReply(values) || values.vnp_TmnCode !== credentials().tmnCode) {
     return { code: '97', message: 'Invalid signature' };
   }
@@ -60,7 +80,39 @@ async function recordReply(values: Record<string, unknown>) {
       'SELECT booking_id, amount_vnd, status FROM vnpay_payment_attempts WHERE txn_ref=$1 FOR UPDATE',
       [ref],
     );
-    if (!found.rowCount) return { code: '01', message: 'Order not found' };
+    if (!found.rowCount) {
+      const walletFound = await client.query(
+        'SELECT user_id, amount_vnd, status, created_at FROM vnpay_wallet_topups WHERE txn_ref=$1 FOR UPDATE',
+        [ref],
+      );
+      if (!walletFound.rowCount) return { code: '01', message: 'Order not found' };
+      const topup = walletFound.rows[0];
+      if (values.vnp_Amount !== String(Number(topup.amount_vnd) * 100)) {
+        return { code: '04', message: 'Invalid amount' };
+      }
+      if (topup.status !== 'pending') {
+        return { code: '02', message: 'Order already confirmed', kind: 'wallet' as const, ref };
+      }
+      const success = values.vnp_ResponseCode === '00' && values.vnp_TransactionStatus === '00';
+      if (success) {
+        const updated = await client.query(
+          'UPDATE users SET wallet_balance=wallet_balance+$1, updated_at=NOW() WHERE id=$2 RETURNING wallet_balance',
+          [topup.amount_vnd, topup.user_id],
+        );
+        if (!updated.rowCount) return { code: '01', message: 'User not found' };
+        await client.query(
+          "INSERT INTO wallet_transactions (user_id, amount, type, status, description) VALUES ($1,$2,'TOPUP','success',$3)",
+          [topup.user_id, topup.amount_vnd, 'Nạp tiền vào Ví EZ-Space qua VNPay'],
+        );
+      }
+      await client.query(
+        'UPDATE vnpay_wallet_topups SET status=$2, transaction_no=$3, bank_code=$4, confirmed_at=NOW() WHERE txn_ref=$1',
+        [ref, success ? 'success' : 'failed',
+          typeof values.vnp_TransactionNo === 'string' ? values.vnp_TransactionNo : null,
+          typeof values.vnp_BankCode === 'string' ? values.vnp_BankCode : null],
+      );
+      return { code: '00', message: 'Confirm success', kind: 'wallet' as const, ref };
+    }
     const attempt = found.rows[0];
     if (values.vnp_Amount !== String(attempt.amount_vnd * 100)) {
       return { code: '04', message: 'Invalid amount' };
@@ -119,6 +171,30 @@ router.post('/create-vnpay', async (req: Request, res: Response) => {
   }
 });
 
+router.post('/create-wallet-topup', authenticateToken, async (req: AuthRequest, res: Response) => {
+  try {
+    const userId = req.user?.id;
+    const amount = Number(req.body?.amount);
+    if (!userId) return res.status(401).json({ success: false, message: 'Vui lòng đăng nhập.' });
+    if (!Number.isSafeInteger(amount) || amount < 10_000 || amount > 10_000_000) {
+      return res.status(400).json({ success: false, message: 'Số tiền nạp phải từ 10.000đ đến 10.000.000đ.' });
+    }
+    const { tmnCode, secret } = credentials();
+    if (!tmnCode || !secret) return res.status(503).json({ success: false, message: 'Chưa cấu hình VNPay.' });
+    const ref = crypto.randomBytes(12).toString('hex');
+    const expiresAt = new Date(Date.now() + 15 * 60_000);
+    await query('INSERT INTO vnpay_wallet_topups (txn_ref, user_id, amount_vnd) VALUES ($1,$2,$3)', [ref, userId, amount]);
+    return res.json({
+      success: true,
+      paymentUrl: paymentUrl(req, ref, amount, `Nap vi EZ Space ${ref}`, expiresAt),
+      attemptId: ref,
+    });
+  } catch (error) {
+    console.error('Lỗi tạo giao dịch nạp ví VNPay:', error);
+    return res.status(500).json({ success: false, message: 'Không tạo được giao dịch nạp ví.' });
+  }
+});
+
 router.get('/vnpay-ipn', async (req: Request, res: Response) => {
   try {
     const result = await recordReply(req.query);
@@ -129,10 +205,29 @@ router.get('/vnpay-ipn', async (req: Request, res: Response) => {
   }
 });
 
+router.get('/wallet-topup-status/:ref', authenticateToken, async (req: AuthRequest, res: Response) => {
+  const ref = req.params.ref;
+  if (typeof ref !== 'string' || !/^[0-9a-f]{24}$/.test(ref)) return res.status(400).json({ success: false });
+  try {
+    const found = await query(
+      'SELECT amount_vnd, status FROM vnpay_wallet_topups WHERE txn_ref=$1 AND user_id=$2',
+      [ref, req.user?.id],
+    );
+    if (!found.rowCount) return res.status(404).json({ success: false });
+    return res.json({ success: true, data: found.rows[0] });
+  } catch (error) {
+    console.error('Lỗi đọc trạng thái nạp ví:', error);
+    return res.status(500).json({ success: false });
+  }
+});
+
 router.get('/vnpay-return', async (req: Request, res: Response) => {
   const frontendUrl = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
   try {
     const result = await recordReply(req.query);
+    if (result.kind === 'wallet' && result.ref) {
+      return res.redirect(`${frontendUrl}/chi-tiet-quy-tien?topup=${encodeURIComponent(result.ref)}`);
+    }
     if (!result.bookingId || !result.ref) return res.redirect(`${frontendUrl}/thanh-toan/vnpay?error=invalid-result`);
     return res.redirect(`${frontendUrl}/thanh-toan/ket-qua?method=vnpay&attempt=${result.ref}`);
   } catch (error) {
