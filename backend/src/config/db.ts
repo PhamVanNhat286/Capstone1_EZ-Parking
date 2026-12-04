@@ -113,6 +113,9 @@ export const initDbTables = async () => {
         account_name    VARCHAR(100),
         created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS request_id VARCHAR(36);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_transactions_request
+        ON wallet_transactions (user_id, request_id) WHERE request_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_wallet_transactions_user ON wallet_transactions (user_id, created_at DESC);
 
       -- Đảm bảo bảng user_bank_accounts tồn tại: không cho phép trùng cặp (bank_name + account_number) trên toàn hệ thống

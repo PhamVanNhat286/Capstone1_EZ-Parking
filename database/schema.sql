@@ -403,11 +403,14 @@ CREATE TABLE IF NOT EXISTS wallet_transactions (
     bank_name       VARCHAR(100),
     account_number  VARCHAR(50),
     account_name    VARCHAR(100),
+    request_id      VARCHAR(36),
     created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW()
 );
 
 COMMENT ON TABLE wallet_transactions IS 'Lich su bien dong so du vi dien tu EZ-Space (Hoan coc tu dong, rut ve tai khoan ngan hang).';
 CREATE INDEX IF NOT EXISTS idx_wallet_transactions_user ON wallet_transactions (user_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_transactions_request
+  ON wallet_transactions (user_id, request_id) WHERE request_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS vnpay_wallet_topups (
   txn_ref VARCHAR(24) PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES users(id),

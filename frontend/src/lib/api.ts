@@ -533,7 +533,7 @@ export async function getWalletApi(token: string) {
 
 export async function withdrawWalletApi(
   token: string,
-  data: { amount: number; bank_name: string; account_number: string; account_name?: string }
+  data: { amount: number; account_id: number; request_id: string }
 ) {
   try {
     const res = await fetch(`${API_BASE_URL}/wallet/withdraw`, {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -29,10 +29,8 @@ export default function WithdrawPage() {
     user,
     walletBalance,
     setWalletBalance,
-    updateWalletBalance,
     savedPaymentAccounts,
     setSavedPaymentAccounts,
-    addToast,
   } = useStore();
 
   // Chỉ lấy các tài khoản ngân hàng (banking)
@@ -83,6 +81,9 @@ export default function WithdrawPage() {
     walletBalance > 0 ? String(walletBalance) : "50000"
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const inFlight = useRef(false);
+  const request = useRef<{ key: string; id: string } | null>(null);
   const [successData, setSuccessData] = useState<{
     amount: number;
     bankName: string;
@@ -97,68 +98,60 @@ export default function WithdrawPage() {
   // Xử lý xác nhận rút tiền
   const handleConfirmWithdraw = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlight.current) return;
+    setError("");
 
     if (!selectedAccount) {
-      addToast("Vui lòng chọn tài khoản ngân hàng nhận tiền", "error");
+      setError("Vui lòng chọn tài khoản ngân hàng nhận tiền.");
       return;
     }
 
-    if (withdrawAmount < 10000) {
-      addToast("Số tiền rút tối thiểu là 10.000đ", "error");
+    if (!Number.isSafeInteger(withdrawAmount) || withdrawAmount < 10000 || withdrawAmount > 10000000) {
+      setError("Số tiền rút phải từ 10.000đ đến 10.000.000đ.");
       return;
     }
 
     if (withdrawAmount > walletBalance) {
-      addToast(`Số dư không đủ (Khả dụng: ${walletBalance.toLocaleString("vi-VN")}đ)`, "error");
+      setError(`Số dư không đủ (khả dụng: ${walletBalance.toLocaleString("vi-VN")}đ).`);
       return;
     }
 
+    if (!user?.token) {
+      setError("Vui lòng đăng nhập lại để gửi yêu cầu rút tiền.");
+      return;
+    }
+    const key = `${withdrawAmount}:${selectedAccount.id}`;
+    if (request.current?.key !== key) request.current = { key, id: crypto.randomUUID() };
+    inFlight.current = true;
     setIsSubmitting(true);
     try {
-      if (user?.token) {
-        const res = await withdrawWalletApi(
-          user.token,
-          {
-            amount: withdrawAmount,
-            bank_name: selectedAccount.bankName || "Ngân hàng liên kết",
-            account_number: selectedAccount.accountNumber,
-            account_name: selectedAccount.accountName,
-          }
-        );
-
-        if (res.success) {
-          updateWalletBalance(-withdrawAmount);
-          setSuccessData({
-            amount: withdrawAmount,
-            bankName: selectedAccount.bankName || "Ngân hàng liên kết",
-            accountNumber: selectedAccount.accountNumber,
-            accountName: selectedAccount.accountName,
-            txId: res.data?.transaction?.id || `WTX-${Date.now()}`,
-          });
-          addToast(res.message || "Rút tiền thành công!", "success");
-        } else {
-          addToast(res.message || "Rút tiền thất bại. Vui lòng thử lại.", "error");
-        }
-      } else {
-        // Fallback local state nếu chưa có token
-        updateWalletBalance(-withdrawAmount);
+      const res = await withdrawWalletApi(user.token, {
+        amount: withdrawAmount,
+        account_id: Number(selectedAccount.id),
+        request_id: request.current.id,
+      });
+      if (res.success && res.data?.transaction) {
+        setWalletBalance(Number(res.data.remaining_balance));
         setSuccessData({
           amount: withdrawAmount,
           bankName: selectedAccount.bankName || "Ngân hàng liên kết",
           accountNumber: selectedAccount.accountNumber,
           accountName: selectedAccount.accountName,
-          txId: `WTX-${Date.now()}`,
+          txId: res.data.transaction.id,
         });
-        addToast("Rút tiền về tài khoản ngân hàng thành công!", "success");
+        request.current = null;
+      } else {
+        setError(res.message || "Không thể gửi yêu cầu rút tiền. Vui lòng thử lại.");
       }
-    } catch (err: any) {
-      addToast(err.message || "Lỗi kết nối khi gửi yêu cầu rút tiền", "error");
+    } catch {
+      setError("Không kết nối được máy chủ. Vui lòng thử lại.");
     } finally {
+      inFlight.current = false;
       setIsSubmitting(false);
     }
   };
 
-  // Màn hình giao dịch thành công
+  // Màn hình kết quả rút tiền
   if (successData) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between max-w-[480px] mx-auto text-slate-800">
@@ -182,10 +175,10 @@ export default function WithdrawPage() {
             Rút tiền thành công
           </span>
           <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            +{successData.amount.toLocaleString("vi-VN")}đ
+            {successData.amount.toLocaleString("vi-VN")}đ
           </h2>
           <p className="text-xs text-slate-500 mt-1 max-w-[280px]">
-            Hệ thống đã gửi lệnh chuyển tiền Napas 247 tới tài khoản ngân hàng của bạn.
+            Số dư ví đã được cập nhật. Giao dịch được lưu trong lịch sử ví.
           </p>
 
           {/* Chi tiết tài khoản nhận */}
@@ -384,17 +377,17 @@ export default function WithdrawPage() {
 
           <div className="relative">
             <input
-              type="number"
-              step="10000"
-              min="10000"
-              max={walletBalance}
+              type="text"
+              inputMode="numeric"
+              maxLength={10}
+              aria-label="Số tiền rút, đơn vị đồng"
               value={amountStr}
-              onChange={(e) => setAmountStr(e.target.value)}
+              onChange={(e) => setAmountStr(e.target.value.replace(/\D/g, ""))}
               placeholder="Nhập số tiền (tối thiểu 10.000đ)"
-              className="w-full text-lg font-black text-slate-900 py-3 px-3.5 rounded-2xl border border-slate-200 focus:outline-none focus:border-primary transition"
+              className="w-full text-lg font-black text-slate-900 py-3 pl-3.5 pr-16 rounded-2xl border border-slate-200 focus:outline-none focus:border-primary transition"
               required
             />
-            <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
+            <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
               VNĐ
             </span>
           </div>
@@ -421,13 +414,15 @@ export default function WithdrawPage() {
           <div className="p-3 bg-slate-50 rounded-2xl text-[11px] text-slate-500 space-y-1 border border-slate-100">
             <div className="flex items-center gap-1.5 text-slate-700 font-semibold">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              <span>Chuyển khoản nhanh Napas 247</span>
+              <span>Thông tin rút tiền</span>
             </div>
             <p className="text-[10px] text-slate-400">
-              * Tiền sẽ được chuyển thẳng về tài khoản ngân hàng của bạn chỉ trong vài giây. Miễn phí giao dịch.
+              Giao dịch rút tiền sẽ được lưu trong lịch sử ví.
             </p>
           </div>
         </section>
+
+        {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
 
         {/* NÚT XÁC NHẬN RÚT TIỀN */}
         <div className="pt-2">
@@ -437,6 +432,7 @@ export default function WithdrawPage() {
               isSubmitting ||
               bankAccounts.length === 0 ||
               withdrawAmount < 10000 ||
+              withdrawAmount > 10000000 ||
               withdrawAmount > walletBalance
             }
             className="w-full py-4 bg-primary text-white rounded-2xl font-bold text-sm shadow-md hover:bg-primary-dark active:scale-[0.98] transition-all disabled:opacity-50 disabled:pointer-events-none cursor-pointer flex items-center justify-center space-x-2"
@@ -444,7 +440,7 @@ export default function WithdrawPage() {
             <CreditCard className="w-4 h-4" />
             <span>
               {isSubmitting
-                ? "Đang xử lý chuyển tiền..."
+                ? "Đang gửi yêu cầu..."
                 : bankAccounts.length === 0
                   ? "Vui lòng thêm tài khoản ngân hàng"
                   : withdrawAmount > walletBalance

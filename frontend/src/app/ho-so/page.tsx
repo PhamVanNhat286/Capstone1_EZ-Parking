@@ -52,7 +52,6 @@ import {
   updateVehicleApi,
   deleteVehicleApi,
   getWalletApi,
-  withdrawWalletApi,
 } from "@/lib/api";
 import { Sedan4SeatsIcon, Suv7SeatsIcon, EvCarIcon } from "@/components/ui/VehicleIcons";
 
@@ -140,15 +139,9 @@ export default function ProfilePage() {
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
 
-  // Ví EZ-Space & Rút tiền state
+  // Ví EZ-Space
   const [walletTransactions, setWalletTransactions] = useState<any[]>([]);
-  const [isWithdrawOpen, setIsWithdrawOpen] = useState(false);
   const [isWalletHistoryOpen, setIsWalletHistoryOpen] = useState(false);
-  const [withdrawAmount, setWithdrawAmount] = useState("50000");
-  const [withdrawBank, setWithdrawBank] = useState("MB Bank");
-  const [withdrawAccountNo, setWithdrawAccountNo] = useState("");
-  const [withdrawAccountName, setWithdrawAccountName] = useState(currentUser.name);
-  const [isWithdrawing, setIsWithdrawing] = useState(false);
 
   // Open edit profile sheet when navigated with ?edit=1 (e.g. from Quick Access)
   useEffect(() => {
@@ -209,64 +202,6 @@ export default function ProfilePage() {
   useEffect(() => {
     loadWalletData();
   }, [user?.token]);
-
-  // Tự động điền tài khoản ngân hàng mặc định từ Phương thức thanh toán
-  useEffect(() => {
-    if (savedPaymentAccounts.length > 0) {
-      const def = savedPaymentAccounts.find((a) => a.isDefault) || savedPaymentAccounts[0];
-      if (def) {
-        if (def.bankName) setWithdrawBank(def.bankName);
-        if (def.accountNumber) setWithdrawAccountNo(def.accountNumber);
-        if (def.accountName) setWithdrawAccountName(def.accountName);
-      }
-    }
-  }, [savedPaymentAccounts]);
-
-  const handleWithdrawSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
-    if (!token) {
-      showToast("Vui lòng đăng nhập để rút tiền");
-      return;
-    }
-    const amt = Number(withdrawAmount);
-    if (isNaN(amt) || amt <= 0) {
-      showToast("Số tiền rút không hợp lệ");
-      return;
-    }
-    if (amt > walletBalance) {
-      showToast(`Số dư ví không đủ (Hiện có: ${walletBalance.toLocaleString("vi-VN")}đ)`);
-      return;
-    }
-    if (!withdrawAccountNo.trim()) {
-      showToast("Vui lòng nhập số tài khoản ngân hàng nhận tiền");
-      return;
-    }
-
-    setIsWithdrawing(true);
-    try {
-      const res = await withdrawWalletApi(token, {
-        amount: amt,
-        bank_name: withdrawBank,
-        account_number: withdrawAccountNo.trim(),
-        account_name: withdrawAccountName.trim() || currentUser.name,
-      });
-
-      if (res && res.success) {
-        const remaining = res.data?.remaining_balance ?? Math.max(0, walletBalance - amt);
-        setWalletBalance(remaining);
-        showToast(res.message || `Đã rút thành công ${amt.toLocaleString("vi-VN")}đ về ${withdrawBank}!`);
-        setIsWithdrawOpen(false);
-        await loadWalletData();
-      } else {
-        showToast(res?.message || "Rút tiền thất bại, vui lòng thử lại");
-      }
-    } catch {
-      showToast("Lỗi kết nối máy chủ khi rút tiền");
-    } finally {
-      setIsWithdrawing(false);
-    }
-  };
 
   useEffect(() => {
     if (user) {
