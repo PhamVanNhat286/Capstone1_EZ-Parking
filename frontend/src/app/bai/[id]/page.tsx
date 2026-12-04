@@ -695,7 +695,7 @@ export default function ParkingMapPage() {
                 {ownBookings.map((item, index) => <p key={`mine-${item.startTime}-${index}`} className="mt-1 leading-5 text-blue-700"><b>Bạn đã đặt:</b> {formatBookingTime(item.startTime)} → {formatBookingTime(item.endTime)}</p>)}
               </>}
             </div>
-            {startTime && endTime && conflictingBookings.length > 0 && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 p-2.5 text-xs font-bold text-rose-700">Ô {selected.id} đã có lịch đặt từ {formatBookingTime(conflictingBookings[0].startTime)} đến {formatBookingTime(conflictingBookings[0].endTime)}. Vui lòng chọn giờ khác hoặc chọn ô khác.</p>}
+            {startTime && endTime && conflictingBookings.length > 0 && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 p-2.5 text-xs font-bold text-rose-700">{conflictingBookings[0].isMine ? "Khung giờ bạn chọn trùng với lịch bạn đã đặt tại ô" : "Khung giờ bạn chọn trùng với lịch đã có tại ô"} {selected.id} ({formatBookingTime(conflictingBookings[0].startTime)}–{formatBookingTime(conflictingBookings[0].endTime)}). Vui lòng chọn giờ khác.</p>}
 
             {/* Nút chọn nhanh */}
             <div className="flex items-center gap-1.5">
