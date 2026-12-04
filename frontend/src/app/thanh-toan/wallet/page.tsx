@@ -19,11 +19,11 @@ export default function WalletPaymentPage() {
   const user = useStore((state) => state.user);
   const walletBalance = useStore((state) => state.walletBalance ?? 0);
   const setWalletBalance = useStore((state) => state.setWalletBalance);
-  const updateWalletBalance = useStore((state) => state.updateWalletBalance);
   const payDeposit = useStore((state) => state.payDeposit);
   const addToast = useStore((state) => state.addToast);
 
   const [loading, setLoading] = useState(false);
+  const [balanceLoaded, setBalanceLoaded] = useState(false);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
 
@@ -44,7 +44,27 @@ export default function WalletPaymentPage() {
   const parkingTimeRange = formatBookingRange(booking?.startTime, booking?.endTime);
 
   const remaining = booking?.status === 'holding' ? Math.max(0, Math.ceil((booking.holdExpiresAt - now) / 1000)) : 0;
-  const hasEnoughBalance = walletBalance >= DEPOSIT;
+  const hasEnoughBalance = balanceLoaded && walletBalance >= DEPOSIT;
+
+  useEffect(() => {
+    if (!user?.token) {
+      setBalanceLoaded(false);
+      setError('Vui lòng đăng nhập để dùng ví.');
+      return;
+    }
+    let cancelled = false;
+    setBalanceLoaded(false);
+    void getWalletApi(user.token).then((res) => {
+      if (cancelled) return;
+      if (res.success && res.data?.balance !== undefined) {
+        setWalletBalance(Number(res.data.balance));
+        setBalanceLoaded(true);
+      } else {
+        setError(res.message || 'Không tải được số dư ví. Vui lòng thử lại.');
+      }
+    });
+    return () => { cancelled = true; };
+  }, [user?.token, setWalletBalance]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -84,7 +104,7 @@ export default function WalletPaymentPage() {
       return;
     }
 
-    if (!hasEnoughBalance) {
+    if (!hasEnoughBalance || !user?.token) {
       setError(`Số dư ví (${money(walletBalance)}) không đủ thanh toán tiền cọc (${money(DEPOSIT)}).`);
       return;
     }
@@ -104,12 +124,13 @@ export default function WalletPaymentPage() {
         return;
       }
       const txRef = `EZW-${Date.now().toString(36).toUpperCase()}`;
-      updateWalletBalance(-DEPOSIT);
+      const latest = await getWalletApi(user.token);
+      if (latest.success && latest.data?.balance !== undefined) setWalletBalance(Number(latest.data.balance));
       payDeposit("wallet");
       addToast("Thanh toán cọc bằng Ví EZ-Space thành công!", "success");
       router.replace(`/thanh-toan/ket-qua?method=wallet&bookingId=${encodeURIComponent(booking.id)}&amount=${DEPOSIT}&txRef=${encodeURIComponent(txRef)}`);
-    } catch {
-      setError('Không kết nối được máy chủ. Vui lòng thử lại.');
+    } catch (err: any) {
+      setError(err?.message || 'Không thể thanh toán bằng ví. Số dư chưa bị trừ.');
     } finally {
       setLoading(false);
     }
@@ -175,7 +196,7 @@ export default function WalletPaymentPage() {
           </div>
           <div>
             <p className="text-xs text-blue-100">Số dư khả dụng</p>
-            <p className="text-3xl font-black tracking-tight">{money(walletBalance)}</p>
+            <p className="text-3xl font-black tracking-tight">{balanceLoaded ? money(walletBalance) : 'Đang tải...'}</p>
           </div>
           <div className="pt-2 border-t border-white/15 flex justify-between items-center text-xs text-blue-100">
             <span>Tiền cọc cần trừ: <b className="text-white font-black">{money(DEPOSIT)}</b></span>

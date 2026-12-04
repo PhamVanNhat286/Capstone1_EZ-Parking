@@ -962,7 +962,7 @@ export default function ProfilePage() {
                 {/* Nút xem thêm nếu có nhiều hơn 1 xe - Chuyển sang trang danh sách xe riêng */}
                 {vehicles.length > 1 && (
                   <Link
-                    href="/xe-cua-toi"
+                    href="/xe-cua-toi?from=profile"
                     className="w-full flex items-center justify-center space-x-2 py-2.5 rounded-2xl border border-dashed border-slate-300 bg-white text-slate-500 text-xs font-bold hover:bg-slate-50 active:scale-95 transition-all cursor-pointer"
                   >
                     <Sedan4SeatsIcon className="w-3.5 h-3.5" />

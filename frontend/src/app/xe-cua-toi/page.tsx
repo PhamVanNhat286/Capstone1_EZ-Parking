@@ -100,25 +100,27 @@ export default function MyVehiclesPage() {
     }
 
     const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
+    if (!token) {
+      addToast("Vui lòng đăng nhập lại để lưu xe.", "error");
+      return;
+    }
 
     if (sheet === "add") {
-      let createdId = `v${Date.now()}`;
-      if (token) {
-        try {
-          const res = await addVehicleApi(token, {
-            license_plate: upPlate,
-            vehicle_name: trimmedName,
-            vehicle_type: formType,
-          });
-          if (res.success && res.data) {
-            createdId = String(res.data.id);
-          } else if (!res.success) {
-            addToast(res.message || "Không thể thêm xe", "error");
-            return;
-          }
-        } catch (err) {
-          console.warn("Lỗi lưu xe backend:", err);
+      let createdId: string;
+      try {
+        const res = await addVehicleApi(token, {
+          license_plate: upPlate,
+          vehicle_name: trimmedName,
+          vehicle_type: formType,
+        });
+        if (!res.success || !res.data?.id) {
+          addToast(res.message || "Không thể thêm xe. Vui lòng thử lại.", "error");
+          return;
         }
+        createdId = String(res.data.id);
+      } catch {
+        addToast("Không kết nối được máy chủ. Xe chưa được lưu.", "error");
+        return;
       }
 
       const newV: Vehicle = {
@@ -131,16 +133,19 @@ export default function MyVehiclesPage() {
       addVehicle(newV);
       addToast("Đã thêm xe mới thành công", "success");
     } else if (sheet === "edit" && selectedVehicle) {
-      if (token) {
-        try {
-          await updateVehicleApi(token, selectedVehicle.id, {
-            vehicle_name: trimmedName,
-            license_plate: upPlate,
-            vehicle_type: formType,
-          });
-        } catch (err) {
-          console.warn("Lỗi sửa xe backend:", err);
+      try {
+        const result = await updateVehicleApi(token, selectedVehicle.id, {
+          vehicle_name: trimmedName,
+          license_plate: upPlate,
+          vehicle_type: formType,
+        });
+        if (!result.success) {
+          addToast(result.message || "Không thể cập nhật xe.", "error");
+          return;
         }
+      } catch {
+        addToast("Không kết nối được máy chủ. Xe chưa được cập nhật.", "error");
+        return;
       }
 
       updateVehicle(selectedVehicle.id, {
@@ -157,12 +162,19 @@ export default function MyVehiclesPage() {
   const confirmDelete = async () => {
     if (selectedVehicle) {
       const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
-      if (token) {
-        try {
-          await deleteVehicleApi(token, selectedVehicle.id);
-        } catch (err) {
-          console.warn("Lỗi xóa xe backend:", err);
+      if (!token) {
+        addToast("Vui lòng đăng nhập lại để xóa xe.", "error");
+        return;
+      }
+      try {
+        const result = await deleteVehicleApi(token, selectedVehicle.id);
+        if (!result.success) {
+          addToast(result.message || "Không thể xóa xe.", "error");
+          return;
         }
+      } catch {
+        addToast("Không kết nối được máy chủ. Xe chưa được xóa.", "error");
+        return;
       }
       deleteVehicle(selectedVehicle.id);
       addToast("Đã xóa xe thành công", "success");
@@ -177,7 +189,10 @@ export default function MyVehiclesPage() {
         <div className="flex items-center space-x-2.5">
           <button
             type="button"
-            onClick={() => router.replace("/ho-so")}
+            onClick={() => {
+              const from = new URLSearchParams(window.location.search).get("from");
+              router.replace(from === "explore" ? "/kham-pha" : "/ho-so");
+            }}
             className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 transition flex items-center justify-center text-slate-700 cursor-pointer"
             aria-label="Quay lại"
           >

@@ -414,7 +414,7 @@ export default function TicketPage() {
           setWalletBalance(Number(cancelRes.data.wallet_balance));
           addToast(`Đã hủy vé và hoàn ${refundAmt.toLocaleString("vi-VN")}đ vào Ví EZ-Space.`, "success");
         } else {
-          addToast(cancelRes.message || "Đã hủy đơn đặt chỗ thành công.", "info");
+          throw new Error(cancelRes?.message || "Không hủy được vé trên máy chủ.");
         }
       } else {
         throw new Error(cancelRes?.message || "Không hủy được vé trên máy chủ.");

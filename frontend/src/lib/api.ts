@@ -217,7 +217,8 @@ export async function getVehiclesApi(token: string) {
   const res = await fetch(`${API_BASE_URL}/vehicles`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  return res.json();
+  const data = await res.json().catch(() => ({ success: false }));
+  return { ...data, status: res.status };
 }
 
 export async function addVehicleApi(
