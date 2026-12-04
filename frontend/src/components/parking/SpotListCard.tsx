@@ -35,6 +35,7 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
     .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
   const ownBooking = upcoming.find((booking) => booking.isMine);
   const preview = ownBooking || upcoming[0];
+  const showOwnScheduleAction = !!ownBooking && !bookable;
 
   return (
     <motion.div
@@ -85,11 +86,11 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
           </div>
           <button
             type="button"
-            disabled={!selectable}
-            onClick={(e) => { e.stopPropagation(); onBook(); }}
+            disabled={!selectable && !showOwnScheduleAction}
+            onClick={(e) => { e.stopPropagation(); if (showOwnScheduleAction) onViewSchedule(); else onBook(); }}
             className="px-3.5 py-2.5 rounded-[14px] bg-gradient-to-r from-blue-600 to-blue-700 text-white text-xs font-bold shadow-md shadow-blue-500/25 transition active:scale-95 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-400 disabled:shadow-none"
           >
-            {bookable ? "Đặt ô này" : selectable ? "Chọn giờ" : "Đặt ô này"}
+            {showOwnScheduleAction ? "Xem lịch" : bookable ? "Đặt ô này" : selectable ? "Chọn giờ khác" : "Đặt ô này"}
           </button>
         </div>
       </div>
@@ -106,7 +107,13 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
         ) : <p className="mt-1.5 text-emerald-700">Chưa có lịch đặt sắp tới</p>}
       </div>
 
-      {reason ? (
+      {showOwnScheduleAction && selectable && (
+        <button type="button" onClick={(e) => { e.stopPropagation(); onBook(); }} className="mt-2 text-xs font-semibold text-blue-700">
+          Đặt khung giờ khác
+        </button>
+      )}
+
+      {reason && !showOwnScheduleAction ? (
         <p className="mt-2 text-[10px] font-semibold text-slate-400">{reason}</p>
       ) : null}
     </motion.div>
