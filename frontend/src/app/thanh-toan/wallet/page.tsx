@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, CheckCircle2, Clock3, Info, LoaderCircle, ShieldCheck, Wallet, PlusCircle } from 'lucide-react';
 import { useStore } from '@/store';
 import { lots } from '@/lib/mock/lots';
-import { getLotByIdApi, payDepositApi } from '@/lib/api';
+import { getLotByIdApi, getWalletApi, payDepositApi } from '@/lib/api';
 import { formatBookingRange } from '@/lib/booking-time';
 import { calculateDetailedFee } from '@/lib/pricing';
 
@@ -18,11 +18,12 @@ export default function WalletPaymentPage() {
   const vehicles = useStore((state) => state.vehicles);
   const user = useStore((state) => state.user);
   const walletBalance = useStore((state) => state.walletBalance ?? 0);
-  const updateWalletBalance = useStore((state) => state.updateWalletBalance);
+  const setWalletBalance = useStore((state) => state.setWalletBalance);
   const payDeposit = useStore((state) => state.payDeposit);
   const addToast = useStore((state) => state.addToast);
 
   const [loading, setLoading] = useState(false);
+  const [balanceLoaded, setBalanceLoaded] = useState(false);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
 
@@ -43,7 +44,27 @@ export default function WalletPaymentPage() {
   const parkingTimeRange = formatBookingRange(booking?.startTime, booking?.endTime);
 
   const remaining = booking?.status === 'holding' ? Math.max(0, Math.ceil((booking.holdExpiresAt - now) / 1000)) : 0;
-  const hasEnoughBalance = walletBalance >= DEPOSIT;
+  const hasEnoughBalance = balanceLoaded && walletBalance >= DEPOSIT;
+
+  useEffect(() => {
+    if (!user?.token) {
+      setBalanceLoaded(false);
+      setError('Vui lòng đăng nhập để dùng ví.');
+      return;
+    }
+    let cancelled = false;
+    setBalanceLoaded(false);
+    void getWalletApi(user.token).then((res) => {
+      if (cancelled) return;
+      if (res.success && res.data?.balance !== undefined) {
+        setWalletBalance(Number(res.data.balance));
+        setBalanceLoaded(true);
+      } else {
+        setError(res.message || 'Không tải được số dư ví. Vui lòng thử lại.');
+      }
+    });
+    return () => { cancelled = true; };
+  }, [user?.token, setWalletBalance]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -76,7 +97,7 @@ export default function WalletPaymentPage() {
       return;
     }
 
-    if (!hasEnoughBalance) {
+    if (!hasEnoughBalance || !user?.token) {
       setError(`Số dư ví (${money(walletBalance)}) không đủ thanh toán tiền cọc (${money(DEPOSIT)}).`);
       return;
     }
@@ -86,34 +107,20 @@ export default function WalletPaymentPage() {
 
     try {
       const resId = booking.backendId || String(booking.id).replace(/^[eE][zZ]-/, "");
-      if (resId) {
-        const payRes = await payDepositApi(resId, "wallet", user?.token);
-        if (payRes && !payRes.success) {
-          setError(payRes.message || "Thanh toán cọc không thành công.");
-          setLoading(false);
-          return;
-        }
-      }
+      if (!resId) throw new Error('Không tìm thấy mã đơn đặt chỗ.');
+      const payRes = await payDepositApi(resId, "wallet", user.token);
+      if (!payRes?.success) throw new Error(payRes?.message || 'Thanh toán cọc không thành công.');
       const txRef = `EZW-${Date.now().toString(36).toUpperCase()}`;
-      updateWalletBalance(-DEPOSIT);
+      const latest = await getWalletApi(user.token);
+      if (latest.success && latest.data?.balance !== undefined) setWalletBalance(Number(latest.data.balance));
       payDeposit("wallet");
       addToast("Thanh toán cọc bằng Ví EZ-Space thành công!", "success");
       router.replace(`/thanh-toan/ket-qua?method=wallet&bookingId=${encodeURIComponent(booking.id)}&amount=${DEPOSIT}&txRef=${encodeURIComponent(txRef)}`);
     } catch (err: any) {
-      console.warn("Wallet payment API fallback:", err);
-      const txRef = `EZW-${Date.now().toString(36).toUpperCase()}`;
-      updateWalletBalance(-DEPOSIT);
-      payDeposit("wallet");
-      addToast("Thanh toán cọc bằng Ví EZ-Space thành công!", "success");
-      router.replace(`/thanh-toan/ket-qua?method=wallet&bookingId=${encodeURIComponent(booking.id)}&amount=${DEPOSIT}&txRef=${encodeURIComponent(txRef)}`);
+      setError(err?.message || 'Không thể thanh toán bằng ví. Số dư chưa bị trừ.');
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleQuickTopup = () => {
-    updateWalletBalance(100_000);
-    addToast('Đã nạp nhanh 100.000đ vào ví EZ-Space', 'success');
   };
 
   if (!booking || booking.status !== 'holding') {
@@ -172,20 +179,10 @@ export default function WalletPaymentPage() {
           </div>
           <div>
             <p className="text-xs text-blue-100">Số dư khả dụng</p>
-            <p className="text-3xl font-black tracking-tight">{money(walletBalance)}</p>
+            <p className="text-3xl font-black tracking-tight">{balanceLoaded ? money(walletBalance) : 'Đang tải...'}</p>
           </div>
           <div className="pt-2 border-t border-white/15 flex justify-between items-center text-xs text-blue-100">
             <span>Tiền cọc cần trừ: <b className="text-white font-black">{money(DEPOSIT)}</b></span>
-            {!hasEnoughBalance && (
-              <button
-                type="button"
-                onClick={handleQuickTopup}
-                className="inline-flex items-center gap-1 bg-white text-blue-700 px-2.5 py-1 rounded-lg font-bold text-[11px] shadow-sm active:scale-95 transition"
-              >
-                <PlusCircle size={13} />
-                Nạp 100k
-              </button>
-            )}
           </div>
         </section>
 
@@ -250,13 +247,9 @@ export default function WalletPaymentPage() {
             </button>
           ) : (
             <div className="space-y-2">
-              <button
-                type="button"
-                onClick={handleQuickTopup}
-                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl py-3.5 font-extrabold flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 active:scale-95 transition"
-              >
-                <PlusCircle size={18} />
-                <span>Nạp 100.000đ vào ví để thanh toán ngay</span>
+              <p className="text-xs text-slate-600 text-center">Số dư ví chưa đủ để thanh toán cọc. Bạn có thể nạp thêm qua VNPay hoặc chọn phương thức khác.</p>
+              <button type="button" onClick={() => router.push('/chi-tiet-quy-tien')} className="w-full bg-emerald-600 text-white rounded-2xl py-3.5 font-extrabold flex items-center justify-center gap-2">
+                <PlusCircle size={18} /> Nạp tiền vào ví
               </button>
               <button
                 type="button"

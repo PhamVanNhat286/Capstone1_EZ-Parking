@@ -189,7 +189,10 @@ export default function MyVehiclesPage() {
         <div className="flex items-center space-x-2.5">
           <button
             type="button"
-            onClick={() => router.back()}
+            onClick={() => {
+              const from = new URLSearchParams(window.location.search).get("from");
+              router.replace(from === "explore" ? "/kham-pha" : "/ho-so");
+            }}
             className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 transition flex items-center justify-center text-slate-700 cursor-pointer"
             aria-label="Quay lại"
           >

@@ -2,7 +2,7 @@
 
 import { forwardRef } from "react";
 import { motion } from "framer-motion";
-import { CalendarClock, CarFront, Truck, Zap, AlertTriangle } from "lucide-react";
+import { CalendarClock, CarFront, Truck, Zap } from "lucide-react";
 import { clsx } from "clsx";
 import type { SpotView } from "@/lib/mock/spots";
 import { KIND_LABEL, STATUS_META, fmtRange, maskPlate, zoneOf } from "@/lib/spot-utils";
@@ -10,23 +10,22 @@ import { KIND_LABEL, STATUS_META, fmtRange, maskPlate, zoneOf } from "@/lib/spot
 type Props = {
   spot: SpotView;
   pricePerHour: number;
-  /** Có thể bấm "Đặt ô này" hay không. */
+  /** Khung giờ đang chọn có thể đặt ngay. */
   bookable: boolean;
+  /** Có thể mở ô để xem lịch và chọn một khung giờ khác. */
+  selectable: boolean;
   /** Lý do không đặt được (hiển thị nhỏ dưới card). */
   reason?: string;
-  /** Trùng khung giờ đang lọc. */
-  conflict: boolean;
   highlighted: boolean;
   selected: boolean;
   onBook: () => void;
   onViewSchedule: () => void;
-  onConflictTap: () => void;
 };
 
 const money = (n: number) => Math.round(n).toLocaleString("vi-VN") + "đ";
 
 const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
-  { spot, pricePerHour, bookable, reason, conflict, highlighted, selected, onBook, onViewSchedule, onConflictTap },
+  { spot, pricePerHour, bookable, selectable, reason, highlighted, selected, onBook, onViewSchedule },
   ref
 ) {
   const meta = STATUS_META[spot.status];
@@ -44,15 +43,13 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
       layout="position"
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      onClick={conflict ? onConflictTap : undefined}
       className={clsx(
         "relative bg-white rounded-[20px] p-4 transition-all min-h-[184px]",
         highlighted
           ? "border-2 border-blue-600 ring-4 ring-blue-600/20 shadow-md"
           : selected
           ? "border-2 border-blue-500 ring-2 ring-blue-400/20 shadow-sm"
-          : "border border-slate-200/90 shadow-sm",
-        conflict && "cursor-pointer"
+          : "border border-slate-200/90 shadow-sm"
       )}
     >
       <div className="flex gap-3">
@@ -88,11 +85,11 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
           </div>
           <button
             type="button"
-            disabled={!bookable}
+            disabled={!selectable}
             onClick={(e) => { e.stopPropagation(); onBook(); }}
             className="px-3.5 py-2.5 rounded-[14px] bg-gradient-to-r from-blue-600 to-blue-700 text-white text-xs font-bold shadow-md shadow-blue-500/25 transition active:scale-95 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-400 disabled:shadow-none"
           >
-            Đặt ô này
+            {bookable ? "Đặt ô này" : selectable ? "Chọn giờ" : "Đặt ô này"}
           </button>
         </div>
       </div>
@@ -104,16 +101,12 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
         </div>
         {preview ? (
           <p className={clsx("mt-1.5 leading-5 break-words", preview.isMine ? "font-semibold text-blue-700" : "text-slate-600")}>
-            {preview.isMine ? "Bạn đã đặt: " : "Lượt gần nhất: "}{fmtRange(preview.startTime, preview.endTime)}
+            {preview.isMine ? "Bạn đã đặt: " : "Lịch sắp tới: "}{fmtRange(preview.startTime, preview.endTime)}
           </p>
         ) : <p className="mt-1.5 text-emerald-700">Chưa có lịch đặt sắp tới</p>}
       </div>
 
-      {conflict ? (
-        <p className="mt-2 inline-flex items-center gap-1 text-[10px] font-bold text-rose-600 bg-rose-50 border border-rose-200 rounded-full px-2 py-0.5">
-          <AlertTriangle size={11} /> Đã có người đặt khung giờ này
-        </p>
-      ) : reason ? (
+      {reason ? (
         <p className="mt-2 text-[10px] font-semibold text-slate-400">{reason}</p>
       ) : null}
     </motion.div>

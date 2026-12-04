@@ -187,6 +187,8 @@ export default function TicketPage() {
         longitude: dbBooking.longitude,
         checkInAt: dbBooking.check_in_at,
         checkOutAt: dbBooking.check_out_at,
+        refundPending: Boolean(dbBooking.refund_pending),
+        cancelReason: dbBooking.cancel_reason,
       }
     : activeBooking?.id === id || String(activeBooking?.backendId) === id
     ? activeBooking
@@ -350,6 +352,11 @@ export default function TicketPage() {
   const beforeQrWindow = booking.status === "paid" && now < qrOpensAt;
   const showQR = booking.status === "entered" || (booking.status === "paid" && now <= (booking.arrivalExpiresAt || 0));
   const validQR = showQR && !beforeQrWindow;
+  const isRefunded = booking.status === "refunded";
+  const isForfeited = booking.status === "forfeited";
+  const refundPending = "refundPending" in booking && Boolean(booking.refundPending);
+  const isCancelledWithoutDeposit = booking.status === "cancelled" && !refundPending;
+  const refundDestination = "cancelReason" in booking && String(booking.cancelReason || "").includes("Ví EZ-Space") ? " về Ví EZ-Space" : "";
   const remaining =
     booking.status === "paid" ? Math.max(0, Math.ceil(((booking.arrivalExpiresAt || 0) - now) / 1000)) : 0;
   const qrPayload =
@@ -444,8 +451,18 @@ export default function TicketPage() {
   };
 
   const saveQR = () => {
+    if (!showQR) {
+      const reason = refundPending ? "vé đang chờ hoàn cọc."
+        : isRefunded ? "vé đã được hoàn cọc."
+        : booking.status === "forfeited" ? "vé đã quá hạn vào bãi."
+        : booking.status === "cancelled" ? "vé đã bị hủy."
+        : booking.status === "completed" ? "lượt đỗ đã hoàn thành."
+        : "vé đã quá hạn vào bãi.";
+      addToast(`Không thể tải mã QR vì ${reason}`, "info");
+      return;
+    }
     const svg = document.querySelector("#ticket-qr svg");
-    if (!svg) return;
+    if (!svg) { addToast("Không tạo được mã QR. Vui lòng thử lại.", "error"); return; }
     const el = svg.cloneNode(true) as SVGElement;
     el.setAttribute("xmlns", "http://www.w3.org/2000/svg");
     const blob = new Blob([new XMLSerializer().serializeToString(el)], { type: "image/svg+xml;charset=utf-8" });
@@ -465,7 +482,9 @@ export default function TicketPage() {
   };
 
   const statusText =
-    booking.status === "paid"
+    refundPending
+      ? "CHỜ HOÀN CỌC"
+      : booking.status === "paid"
       ? "ĐÃ ĐẶT CỌC"
       : booking.status === "entered"
       ? "ĐÃ CHECK-IN"
@@ -476,7 +495,7 @@ export default function TicketPage() {
       : booking.status === "refunded"
       ? "ĐÃ HOÀN CỌC"
       : booking.status === "forfeited"
-      ? "HẾT HẠN"
+      ? "QUÁ HẠN · MẤT CỌC"
       : "CHƯA THANH TOÁN";
 
   return (
@@ -491,8 +510,8 @@ export default function TicketPage() {
           <ArrowLeft size={19} />
         </button>
         <div className="text-center">
-          <h1 className="font-extrabold text-base">Vé vào bãi</h1>
-          <p className="text-[11px] text-slate-500">Đưa mã QR cho nhân viên quét tại cổng</p>
+          <h1 className="font-extrabold text-base">{isForfeited ? "Chi tiết vé quá hạn" : isRefunded || refundPending || isCancelledWithoutDeposit ? "Chi tiết vé đã hủy" : "Vé vào bãi"}</h1>
+          <p className="text-[11px] text-slate-500">{isForfeited ? "Vé hết hiệu lực và tiền cọc đã bị khấu trừ" : isRefunded ? "Tiền cọc đã được hoàn" : refundPending ? "Yêu cầu hoàn cọc đang xử lý" : isCancelledWithoutDeposit ? "Lượt giữ chỗ đã hủy" : "Đưa mã QR cho nhân viên quét tại cổng"}</p>
         </div>
         <button
           aria-label="Trợ giúp"
@@ -508,7 +527,13 @@ export default function TicketPage() {
         {/* Card trạng thái & Countdown */}
         <div
           className={`${
-            booking.status === "paid"
+            refundPending
+              ? "bg-amber-50 border-amber-200"
+              : isForfeited
+              ? "bg-rose-50 border-rose-200"
+              : isRefunded
+              ? "bg-emerald-50 border-emerald-200"
+              : booking.status === "paid"
               ? "bg-blue-50 border-blue-100"
               : booking.status === "entered"
               ? "bg-emerald-50 border-emerald-100"
@@ -526,7 +551,10 @@ export default function TicketPage() {
               )}
             </div>
             <p className="text-xs font-extrabold mt-1">
-              {booking.status === "paid"
+              {isForfeited ? "Quá hạn check-in; vé đã hết hiệu lực và mất cọc"
+                : refundPending ? "Vé đã hủy; yêu cầu hoàn cọc đang được xử lý"
+                : isRefunded ? "Vé đã hủy và tiền cọc đã được hoàn"
+                : booking.status === "paid"
                 ? beforeQrWindow
                   ? `Quét vào bãi từ ${new Date(qrOpensAt).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
                   : `Đến bãi trước ${new Date(booking.arrivalExpiresAt || 0).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
@@ -534,11 +562,7 @@ export default function TicketPage() {
                 ? "Xe đã được xác nhận vào bãi"
                 : "Vé không còn dùng để vào bãi"}
             </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              {booking.status === "paid"
-                ? "Quá hạn có thể mất tiền cọc"
-                : "Trạng thái được lưu trong hệ thống mô phỏng"}
-            </p>
+            {booking.status === "paid" && <p className="text-[11px] text-slate-500 mt-0.5">Quá hạn có thể mất tiền cọc</p>}
           </div>
           <button onClick={() => setShowRules(true)} className="text-[11px] text-blue-700 font-bold underline shrink-0">
             Quy định
@@ -551,19 +575,19 @@ export default function TicketPage() {
             <div className="text-blue-600 text-xs font-extrabold flex items-center justify-center gap-1.5">
               <QrCode size={17} /> MÃ QR VÀO CỔNG
             </div>
-            <p className="text-[11px] text-slate-500 mt-1">
-              {beforeQrWindow ? "Mã vé đã có; quét được từ 20 phút trước giờ vào" : validQR ? "Mở mã tại thanh chắn barrier" : "Chỉ khả dụng khi vé còn hiệu lực"}
+            <p className="min-h-8 flex items-center justify-center text-[11px] text-slate-500 mt-1">
+              {isForfeited ? "Vé quá hạn vào bãi" : refundPending ? "Vé đang chờ hoàn cọc" : isRefunded ? "Vé đã hoàn cọc" : isCancelledWithoutDeposit ? "Vé đã hủy" : booking.status === "completed" ? "Lượt đỗ đã hoàn thành" : beforeQrWindow ? "Mã vé đã có; quét được từ 20 phút trước giờ vào" : validQR ? "Mở mã tại thanh chắn barrier" : "Vé đã quá hạn vào bãi"}
             </p>
             <button
               onClick={() => setFullscreen(true)}
-              title="Phóng to mã QR"
+              title={showQR ? "Phóng to mã QR" : "Mã QR không còn hiệu lực"}
               disabled={!showQR}
               className={`mx-auto my-4 bg-white p-3 border-2 rounded-2xl relative ${
-                validQR ? "border-blue-600" : beforeQrWindow ? "border-amber-400" : "border-slate-200 opacity-30"
+                validQR ? "border-blue-600" : beforeQrWindow ? "border-amber-400" : "border-slate-200 bg-slate-50"
               }`}
               id="ticket-qr"
             >
-              {showQR ? <QRCodeSVG value={qrPayload} size={216} marginSize={1} fgColor="#0f172a" /> : <div className="w-[216px] h-[216px] grid place-items-center text-xs text-slate-500 text-center">Mã QR đã hết hiệu lực</div>}
+              {showQR ? <QRCodeSVG value={qrPayload} size={216} marginSize={1} fgColor="#0f172a" /> : <div className="w-[216px] h-[216px] grid place-items-center text-xs font-semibold text-slate-500 text-center">Mã QR không còn hiệu lực</div>}
               {showQR && <span className="absolute -bottom-3 left-1/2 -translate-x-1/2 bg-blue-600 text-white text-[10px] rounded-full px-3 py-1 whitespace-nowrap">Nhấn để phóng to</span>}
             </button>
             <div className="mt-6 flex justify-center gap-1.5 items-center">
@@ -573,12 +597,11 @@ export default function TicketPage() {
               </button>
             </div>
             <p className="text-[11px] text-slate-500 mt-2">
-              Mã vé chỉ có hiệu lực trong luồng thử nghiệm EZ-Parking, chưa kết nối máy quét tại bãi.
+              {isForfeited ? `Cọc ${money(depositAmount)} đã bị khấu trừ do quá hạn đến bãi.` : refundPending ? "Yêu cầu hoàn cọc đang được xử lý." : isRefunded ? `Cọc ${money(depositAmount)} đã được hoàn${refundDestination}.` : isCancelledWithoutDeposit ? "Vé đã hủy trước khi trả cọc." : "Mã vé chỉ có hiệu lực trong luồng thử nghiệm EZ-Parking, chưa kết nối máy quét tại bãi."}
             </p>
             <div className="flex gap-2 mt-3">
               <button
                 onClick={saveQR}
-                disabled={!showQR}
                 className="flex-1 rounded-xl bg-slate-100 py-2 text-xs font-bold flex items-center justify-center gap-1 active:scale-95 transition-transform"
               >
                 <Download size={15} /> Lưu mã
@@ -642,6 +665,21 @@ export default function TicketPage() {
             </div>
 
             <div className="border-t border-slate-100 pt-3 text-xs space-y-2">
+              {isForfeited ? (
+                <>
+                  <div className="flex justify-between"><span className="text-slate-500">Tiền cọc đã thanh toán</span><b>{money(depositAmount)}</b></div>
+                  <div className="flex justify-between text-rose-700 font-bold"><span>Khấu trừ do quá hạn đến bãi</span><b>-{money(depositAmount)}</b></div>
+                  <p className="text-[11px] text-slate-500">Lượt đỗ chưa bắt đầu nên không phát sinh phí đỗ.</p>
+                </>
+              ) : isCancelledWithoutDeposit ? (
+                <p className="text-slate-600">Đã hủy trước khi thanh toán cọc. Không phát sinh khoản khấu trừ.</p>
+              ) : isRefunded || refundPending ? (
+                <>
+                  <div className="flex justify-between"><span className="text-slate-500">Tiền cọc đã thanh toán</span><b>{money(depositAmount)}</b></div>
+                  <div className="flex justify-between"><span className={refundPending ? "text-amber-700" : "text-emerald-700"}>{refundPending ? "Đang chờ hoàn cọc" : "Đã hoàn cọc"}</span><b className={refundPending ? "text-amber-700" : "text-emerald-700"}>{money(depositAmount)}</b></div>
+                </>
+              ) : (
+              <>
               <div className="flex justify-between">
                 <span className="text-slate-500">
                   {isCompletedWithActualTotal
@@ -671,6 +709,8 @@ export default function TicketPage() {
                     Tiền cọc đã đủ trả phí dự kiến (dự kiến hoàn lại {money(estimatedRefund)} khi ra bãi nếu đúng thời gian).
                   </p>
                 )}
+              </>
+              )}
             </div>
           </div>
         </section>
@@ -765,11 +805,13 @@ export default function TicketPage() {
 
       {showRules && (
         <Popup title="Quy định giữ chỗ và tiền cọc" close={() => setShowRules(false)}>
-          <p>
-            Thời hạn đến bãi được tính từ giờ vào đã đặt và thể hiện trên vé. Có thể quét sớm tối đa 20 phút nếu ô đã trống. Quá hạn, ô đỗ có thể được nhả và
-            tiền cọc có thể bị mất. Tiền cọc được khấu trừ vào phí gửi xe khi thanh toán cuối cùng.
-          </p>
-          <p className="mt-3">Đây là quy trình mô phỏng trong đồ án, chưa phải điều khoản của một bãi xe thật.</p>
+          <ul className="space-y-2.5 list-disc pl-5 marker:text-blue-600">
+            <li>Thanh toán cọc <strong>50.000đ</strong> trong thời gian giữ chỗ 10 phút để xác nhận vé.</li>
+            <li>Có thể quét mã vào bãi từ <strong>20 phút trước giờ vào đã đặt</strong> nếu ô đã trống. Hạn check-in là <strong>20 phút sau giờ vào</strong>, theo thời hạn hiển thị trên vé.</li>
+            <li>Quá hạn mà chưa check-in, lượt đặt bị hủy và mất cọc.</li>
+            <li>Phí đỗ tính theo toàn bộ thời gian đã đặt, kể cả khi ra sớm. Ra trễ sẽ tính thêm phí theo thời gian quá giờ.</li>
+            <li>Tiền cọc được trừ vào phí đỗ khi thanh toán lúc ra bãi.</li>
+          </ul>
         </Popup>
       )}
 
@@ -824,7 +866,7 @@ export default function TicketPage() {
 function Popup({ title, close, children }: { title: string; close: () => void; children: React.ReactNode }) {
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/50 grid place-items-center p-4">
-      <div className="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl">
+      <div className="bg-white w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl p-5 shadow-2xl">
         <div className="flex items-center justify-between gap-2 mb-4">
           <h3 className="font-extrabold text-base">{title}</h3>
           <button aria-label="Đóng" onClick={close}>

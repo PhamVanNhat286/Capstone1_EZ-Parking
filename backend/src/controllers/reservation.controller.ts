@@ -148,7 +148,8 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
     const vehicleOverlap = await client.query(`
       SELECT id FROM reservations
       WHERE user_id=$1 AND vehicle_id=$2 AND status IN ('holding', 'paid', 'entered')
-        AND start_time < $4::timestamptz AND expected_end_time > $3::timestamptz
+        AND start_time < $4::timestamptz
+        AND (expected_end_time > $3::timestamptz OR status='entered')
         AND (status <> 'holding' OR hold_expires_at > NOW())
       LIMIT 1
     `, [userId, finalVehicleId, sTime, eTime]);
@@ -161,12 +162,6 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
     // Tính thời gian hết hạn giữ chỗ (hold_expires_at)
     const holdSeconds = Math.max(10, Math.round(Number(hold_duration_minutes) * 60));
     const holdExpiresAt = new Date(Date.now() + holdSeconds * 1000);
-
-    // Hủy bỏ các đơn 'holding' cũ của chính user này trên cùng slot (nếu có)
-    await client.query(
-      "UPDATE reservations SET status = 'cancelled', cancel_reason = 'Thay thế bằng lượt giữ mới' WHERE user_id = $1 AND slot_id = $2 AND status = 'holding'",
-      [userId, targetSlotId]
-    );
 
     // Tạo bản ghi đặt chỗ trong bảng reservations
     const insertSql = `
@@ -294,7 +289,12 @@ export const cancelReservation = async (req: AuthRequest, res: Response): Promis
         [reservationId]
       );
       await client.query(
-        "UPDATE slots SET status = 'available', updated_at = NOW() WHERE id = $1 AND status = 'holding'",
+        `UPDATE slots SET status = 'available', updated_at = NOW()
+         WHERE id = $1 AND status = 'holding' AND NOT EXISTS (
+           SELECT 1 FROM reservations WHERE slot_id=$1 AND status IN ('holding','paid','entered')
+             AND (status <> 'holding' OR hold_expires_at > NOW())
+             AND start_time <= NOW() AND expected_end_time > NOW()
+         )`,
         [reservation.slot_id]
       );
       await client.query("COMMIT");
@@ -316,7 +316,12 @@ export const cancelReservation = async (req: AuthRequest, res: Response): Promis
 
       // 2. Giải phóng ô đỗ về 'available'
       await client.query(
-        "UPDATE slots SET status = 'available', updated_at = NOW() WHERE id = $1",
+        `UPDATE slots SET status = 'available', updated_at = NOW()
+         WHERE id = $1 AND status = 'holding' AND NOT EXISTS (
+           SELECT 1 FROM reservations WHERE slot_id=$1 AND status IN ('holding','paid','entered')
+             AND (status <> 'holding' OR hold_expires_at > NOW())
+             AND start_time <= NOW() AND expected_end_time > NOW()
+         )`,
         [reservation.slot_id]
       );
 
@@ -408,6 +413,11 @@ export const payDeposit = async (req: AuthRequest, res: Response): Promise<void>
     }
 
     const reservation = resRes.rows[0];
+    if (Number(reservation.user_id) !== Number(req.user?.id)) {
+      await client.query("ROLLBACK");
+      res.status(403).json({ success: false, message: "Bạn không có quyền thanh toán đơn này." });
+      return;
+    }
     if (reservation.status !== "holding" || new Date(reservation.hold_expires_at).getTime() <= Date.now()) {
       await client.query("ROLLBACK");
       res.status(400).json({
@@ -483,7 +493,11 @@ export const payDeposit = async (req: AuthRequest, res: Response): Promise<void>
 // GET /api/reservations/active - Lấy thông tin giữ chỗ đang hoạt động
 export const getActiveReservation = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const userId = req.user?.id || req.query.user_id || 3;
+    const userId = req.user?.id;
+    if (!userId) {
+      res.status(401).json({ success: false, message: "Vui lòng đăng nhập để xem lượt đặt chỗ" });
+      return;
+    }
     const sql = `
       SELECT 
         r.id,
@@ -528,7 +542,11 @@ export const getActiveReservation = async (req: AuthRequest, res: Response): Pro
 // GET /api/reservations - Lấy danh sách lịch sử đặt chỗ của người dùng
 export const getMyReservations = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const userId = req.user?.id || req.query.user_id || 3;
+    const userId = req.user?.id;
+    if (!userId) {
+      res.status(401).json({ success: false, message: "Vui lòng đăng nhập để xem lịch sử đặt chỗ" });
+      return;
+    }
     const { status, limit = 50, offset = 0 } = req.query;
 
     let filterStatus = "";
@@ -539,7 +557,7 @@ export const getMyReservations = async (req: AuthRequest, res: Response): Promis
     } else if (status === "completed") {
       filterStatus = "AND r.status = 'completed'";
     } else if (status === "cancelled") {
-      filterStatus = "AND (r.status IN ('forfeited', 'refunded') OR (r.status = 'cancelled' AND r.arrival_expires_at IS NOT NULL))";
+      filterStatus = "AND r.status IN ('cancelled', 'forfeited', 'refunded')";
     }
 
     const sql = `
@@ -566,6 +584,8 @@ export const getMyReservations = async (req: AuthRequest, res: Response): Promis
         r.hourly_rate,
         r.total_amount,
         r.created_at,
+        deposit_payment.provider AS deposit_provider,
+        deposit_payment.paid_at AS deposit_paid_at,
         ps.check_in_at,
         ps.check_out_at,
         CASE 
@@ -584,9 +604,13 @@ export const getMyReservations = async (req: AuthRequest, res: Response): Promis
       JOIN parking_lots l ON l.id = r.parking_lot_id
       LEFT JOIN vehicles v ON v.id = r.vehicle_id
       LEFT JOIN parking_sessions ps ON ps.reservation_id = r.id
+      LEFT JOIN LATERAL (
+        SELECT p.provider, p.paid_at FROM payments p
+        WHERE p.reservation_id = r.id AND p.payment_type = 'deposit' AND p.status = 'success'
+        ORDER BY p.id DESC LIMIT 1
+      ) deposit_payment ON TRUE
       WHERE r.user_id = $1 
         AND r.status != 'holding'
-        AND NOT (r.status = 'cancelled' AND r.arrival_expires_at IS NULL)
         ${filterStatus}
       ORDER BY r.id DESC
       LIMIT $2 OFFSET $3;

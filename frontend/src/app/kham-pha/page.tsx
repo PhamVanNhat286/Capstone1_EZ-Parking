@@ -922,7 +922,7 @@ function ExploreContent() {
 
             {/* 2. Xe của tôi */}
             <Link
-              href="/xe-cua-toi"
+              href="/xe-cua-toi?from=explore"
               className="p-2.5 rounded-2xl bg-white border border-slate-200/80 shadow-xs flex flex-col items-center justify-center gap-1.5 hover:border-blue-300 hover:bg-blue-50/30 active:scale-95 transition"
             >
               <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">

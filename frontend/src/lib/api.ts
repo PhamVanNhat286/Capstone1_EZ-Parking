@@ -553,7 +553,7 @@ export async function withdrawWalletApi(
 
 export async function topupWalletApi(token: string, amount = 50000) {
   try {
-    const res = await fetch(`${API_BASE_URL}/wallet/topup`, {
+    const res = await fetch(`${API_BASE_URL}/payment/create-wallet-topup`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -568,6 +568,13 @@ export async function topupWalletApi(token: string, amount = 50000) {
   }
 }
 
+export async function getWalletTopupStatusApi(token: string, attemptId: string) {
+  const res = await fetch(`${API_BASE_URL}/payment/wallet-topup-status/${encodeURIComponent(attemptId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  return res.json();
+}
 // ================= BANK ACCOUNTS APIS =================
 export async function getBankAccountsApi(token: string) {
   try {

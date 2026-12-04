@@ -64,8 +64,9 @@ export default function SpotSearchSheet({ isOpen, onClose, spots, defaultKind, c
   // Mỗi lần mở: nạp lại bộ lọc đang dùng hoặc giá trị mặc định
   useEffect(() => {
     if (!isOpen) return;
-    const start = current ? new Date(current.start) : roundedNow();
-    const end = current ? new Date(current.end) : new Date(start.getTime() + 2 * 3600_000);
+    const start = current && new Date(current.start).getTime() > Date.now() ? new Date(current.start) : roundedNow();
+    const end = current && new Date(current.end).getTime() >= start.getTime() + 3600_000
+      ? new Date(current.end) : new Date(start.getTime() + 2 * 3600_000);
     setStartTime(start.toISOString());
     setEndTime(end.toISOString());
     setKind(current?.kind || defaultKind);
@@ -83,7 +84,7 @@ export default function SpotSearchSheet({ isOpen, onClose, spots, defaultKind, c
 
   const error = !range
     ? "Vui lòng chọn ngày giờ"
-    : range.start.getTime() < Date.now() - 60_000
+    : range.start.getTime() < Date.now()
       ? "Giờ bắt đầu phải ở tương lai"
       : range.end.getTime() - range.start.getTime() < 3600_000
         ? "Thời gian đỗ tối thiểu 1 giờ"
@@ -139,7 +140,8 @@ export default function SpotSearchSheet({ isOpen, onClose, spots, defaultKind, c
                 format="DD/MM/YYYY HH:mm"
                 ampm={false}
                 minutesStep={5}
-                minDateTime={dayjs().startOf("day")}
+                disablePast
+                minDateTime={dayjs()}
                 maxDateTime={dayjs().add(30, "day")}
                 slotProps={{
                   popper: { sx: { zIndex: 200 } },
@@ -155,7 +157,6 @@ export default function SpotSearchSheet({ isOpen, onClose, spots, defaultKind, c
                 ampm={false}
                 minutesStep={5}
                 minDateTime={startTime ? dayjs(startTime).add(1, "hour") : dayjs().startOf("day")}
-                maxDateTime={dayjs().add(31, "day")}
                 slotProps={{
                   popper: { sx: { zIndex: 200 } },
                   dialog: { sx: { zIndex: 200 } },

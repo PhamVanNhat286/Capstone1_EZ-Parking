@@ -53,7 +53,6 @@ import {
   deleteVehicleApi,
   getWalletApi,
   withdrawWalletApi,
-  topupWalletApi,
 } from "@/lib/api";
 import { Sedan4SeatsIcon, Suv7SeatsIcon, EvCarIcon } from "@/components/ui/VehicleIcons";
 
@@ -150,7 +149,6 @@ export default function ProfilePage() {
   const [withdrawAccountNo, setWithdrawAccountNo] = useState("");
   const [withdrawAccountName, setWithdrawAccountName] = useState(currentUser.name);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
-  const [isTopupLoading, setIsTopupLoading] = useState(false);
 
   // Open edit profile sheet when navigated with ?edit=1 (e.g. from Quick Access)
   useEffect(() => {
@@ -267,32 +265,6 @@ export default function ProfilePage() {
       showToast("Lỗi kết nối máy chủ khi rút tiền");
     } finally {
       setIsWithdrawing(false);
-    }
-  };
-
-  const handleDemoTopup = async (amt = 50000) => {
-    const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
-    if (!token) {
-      updateWalletBalance(amt);
-      showToast(`Đã nạp demo +${amt.toLocaleString("vi-VN")}đ vào ví!`);
-      return;
-    }
-    setIsTopupLoading(true);
-    try {
-      const res = await topupWalletApi(token, amt);
-      if (res && res.success) {
-        setWalletBalance(res.data?.balance ?? (walletBalance + amt));
-        showToast(res.message || `Đã nạp thành công +${amt.toLocaleString("vi-VN")}đ vào ví!`);
-        await loadWalletData();
-      } else {
-        updateWalletBalance(amt);
-        showToast(`Đã nạp demo +${amt.toLocaleString("vi-VN")}đ vào ví!`);
-      }
-    } catch {
-      updateWalletBalance(amt);
-      showToast(`Đã nạp demo +${amt.toLocaleString("vi-VN")}đ vào ví!`);
-    } finally {
-      setIsTopupLoading(false);
     }
   };
 
@@ -990,7 +962,7 @@ export default function ProfilePage() {
                 {/* Nút xem thêm nếu có nhiều hơn 1 xe - Chuyển sang trang danh sách xe riêng */}
                 {vehicles.length > 1 && (
                   <Link
-                    href="/xe-cua-toi"
+                    href="/xe-cua-toi?from=profile"
                     className="w-full flex items-center justify-center space-x-2 py-2.5 rounded-2xl border border-dashed border-slate-300 bg-white text-slate-500 text-xs font-bold hover:bg-slate-50 active:scale-95 transition-all cursor-pointer"
                   >
                     <Sedan4SeatsIcon className="w-3.5 h-3.5" />

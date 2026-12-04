@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "test:api": "tsx src/test-all-apis.ts",
+    "test:reservations": "tsx src/test-reservation-scenarios.ts",
     "build": "tsc",
     "start": "node dist/server.js"
   },

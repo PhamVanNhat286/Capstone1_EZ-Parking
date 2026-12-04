@@ -406,6 +406,17 @@ CREATE TABLE IF NOT EXISTS wallet_transactions (
 
 COMMENT ON TABLE wallet_transactions IS 'Lich su bien dong so du vi dien tu EZ-Space (Hoan coc tu dong, rut ve tai khoan ngan hang).';
 CREATE INDEX IF NOT EXISTS idx_wallet_transactions_user ON wallet_transactions (user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS vnpay_wallet_topups (
+  txn_ref VARCHAR(24) PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id),
+  amount_vnd INTEGER NOT NULL CHECK (amount_vnd > 0),
+  status VARCHAR(16) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'success', 'failed')),
+  transaction_no VARCHAR(100),
+  bank_code VARCHAR(30),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  confirmed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_vnpay_wallet_topups_user ON vnpay_wallet_topups (user_id, created_at DESC);
 
 -- =============================================================
 -- 6. AUTO updated_at TRIGGER
