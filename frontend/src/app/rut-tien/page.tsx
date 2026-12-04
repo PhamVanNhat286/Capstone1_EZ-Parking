@@ -10,7 +10,8 @@ import {
   Wallet,
   CheckCircle2,
   Plus,
-  Minus,
+  ChevronUp,
+  ChevronDown,
   ShieldCheck,
   AlertCircle,
   Clock,
@@ -395,12 +396,12 @@ export default function WithdrawPage() {
             <span className="shrink-0 px-2 text-sm font-bold text-slate-400">
               VNĐ
             </span>
-            <div className="shrink-0 flex border-l border-slate-200" aria-label="Điều chỉnh số tiền rút">
-              <button type="button" aria-label="Giảm 10.000 đồng" onClick={() => adjustAmount(-10000)} disabled={withdrawAmount <= 10000} className="h-12 w-9 flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed">
-                <Minus className="w-4 h-4" />
+            <div className="shrink-0 flex flex-col border-l border-slate-200" aria-label="Điều chỉnh số tiền rút">
+              <button type="button" aria-label="Tăng 10.000 đồng" onClick={() => adjustAmount(10000)} disabled={withdrawAmount >= 10000000} className="h-6 w-8 flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-primary disabled:opacity-40 disabled:cursor-not-allowed">
+                <ChevronUp className="w-3.5 h-3.5" />
               </button>
-              <button type="button" aria-label="Tăng 10.000 đồng" onClick={() => adjustAmount(10000)} disabled={withdrawAmount >= 10000000} className="h-12 w-9 flex items-center justify-center border-l border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed">
-                <Plus className="w-4 h-4" />
+              <button type="button" aria-label="Giảm 10.000 đồng" onClick={() => adjustAmount(-10000)} disabled={withdrawAmount <= 10000} className="h-6 w-8 flex items-center justify-center border-t border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-primary disabled:opacity-40 disabled:cursor-not-allowed">
+                <ChevronDown className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
