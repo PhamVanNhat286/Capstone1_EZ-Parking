@@ -10,6 +10,7 @@ import {
   Wallet,
   CheckCircle2,
   Plus,
+  Minus,
   ShieldCheck,
   AlertCircle,
   Clock,
@@ -94,6 +95,10 @@ export default function WithdrawPage() {
 
   const withdrawAmount = Number(amountStr) || 0;
   const selectedAccount = bankAccounts.find((a) => a.id === selectedAccountId);
+  const adjustAmount = (step: number) => {
+    const next = Math.min(10000000, Math.max(10000, withdrawAmount + step));
+    setAmountStr(String(next));
+  };
 
   // Xử lý xác nhận rút tiền
   const handleConfirmWithdraw = async (e: React.FormEvent) => {
@@ -375,7 +380,7 @@ export default function WithdrawPage() {
             </label>
           </div>
 
-          <div className="relative">
+          <div className="flex items-center rounded-2xl border border-slate-200 focus-within:border-primary transition overflow-hidden bg-white">
             <input
               type="text"
               inputMode="numeric"
@@ -384,12 +389,20 @@ export default function WithdrawPage() {
               value={amountStr}
               onChange={(e) => setAmountStr(e.target.value.replace(/\D/g, ""))}
               placeholder="Nhập số tiền (tối thiểu 10.000đ)"
-              className="w-full text-lg font-black text-slate-900 py-3 pl-3.5 pr-16 rounded-2xl border border-slate-200 focus:outline-none focus:border-primary transition"
+              className="min-w-0 flex-1 text-lg font-black text-slate-900 py-3 pl-3.5 pr-2 outline-none"
               required
             />
-            <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">
+            <span className="shrink-0 px-2 text-sm font-bold text-slate-400">
               VNĐ
             </span>
+            <div className="shrink-0 flex border-l border-slate-200" aria-label="Điều chỉnh số tiền rút">
+              <button type="button" aria-label="Giảm 10.000 đồng" onClick={() => adjustAmount(-10000)} disabled={withdrawAmount <= 10000} className="h-12 w-9 flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed">
+                <Minus className="w-4 h-4" />
+              </button>
+              <button type="button" aria-label="Tăng 10.000 đồng" onClick={() => adjustAmount(10000)} disabled={withdrawAmount >= 10000000} className="h-12 w-9 flex items-center justify-center border-l border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed">
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Quick chips */}
