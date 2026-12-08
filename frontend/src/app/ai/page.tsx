@@ -515,7 +515,7 @@ function AIContent() {
     useStore.getState().clearToasts();
     const targetSpot = bookingModal.slotCode;
     setBookingModal(null);
-    router.push(`/dat-cho/${targetSpot}`);
+    router.push(`/booking/${targetSpot}`);
   };
 
   // Helper: Extract NLP Entity Chips from text
@@ -949,7 +949,7 @@ function AIContent() {
                                   {/* Action Buttons */}
                                   <div className="grid grid-cols-2 gap-2">
                                     <Link
-                                      href={`/bai/${lot.id}`}
+                                      href={`/lots/${lot.id}`}
                                       className="py-2 px-2 rounded-xl border border-blue-500 text-blue-600 font-bold text-[11px] text-center hover:bg-blue-50 active:scale-95 transition"
                                     >
                                       Xem sơ đồ

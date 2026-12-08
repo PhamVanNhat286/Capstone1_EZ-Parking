@@ -226,13 +226,13 @@ router.get('/vnpay-return', async (req: Request, res: Response) => {
   try {
     const result = await recordReply(req.query);
     if (result.kind === 'wallet' && result.ref) {
-      return res.redirect(`${frontendUrl}/chi-tiet-quy-tien?topup=${encodeURIComponent(result.ref)}`);
+      return res.redirect(`${frontendUrl}/wallet?topup=${encodeURIComponent(result.ref)}`);
     }
-    if (!result.bookingId || !result.ref) return res.redirect(`${frontendUrl}/thanh-toan/vnpay?error=invalid-result`);
-    return res.redirect(`${frontendUrl}/thanh-toan/ket-qua?method=vnpay&attempt=${result.ref}`);
+    if (!result.bookingId || !result.ref) return res.redirect(`${frontendUrl}/payment/vnpay?error=invalid-result`);
+    return res.redirect(`${frontendUrl}/payment/result?method=vnpay&attempt=${result.ref}`);
   } catch (error) {
     console.error('Lỗi VNPay return:', error);
-    return res.redirect(`${frontendUrl}/thanh-toan/vnpay?error=return-failed`);
+    return res.redirect(`${frontendUrl}/payment/vnpay?error=return-failed`);
   }
 });
 

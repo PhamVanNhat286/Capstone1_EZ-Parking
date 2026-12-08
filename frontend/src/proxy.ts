@@ -2,16 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 
 /**
  * Proxy (Next.js 16) kiểm tra trạng thái đăng nhập ở tầng server/edge dựa trên cookie `ezspace_token`.
- * - Trang gốc `/`: có token → `/kham-pha`, chưa có token → `/dang-nhap`
- * - Các trang công khai (`/dang-nhap`, `/chinh-sach`): cho qua
- * - Các trang yêu cầu đăng nhập (bao gồm `/kham-pha`): chưa có token → redirect thẳng `/dang-nhap`
- * - `/admin`: nếu có cookie `ezspace_role` và không phải admin/owner → redirect `/kham-pha`
+ * - Trang gốc `/`: có token → `/explore`, chưa có token → `/login`
+ * - Các trang công khai (`/login`, `/policy`): cho qua
+ * - Các trang yêu cầu đăng nhập (bao gồm `/explore`): chưa có token → redirect thẳng `/login`
+ * - `/admin`: nếu có cookie `ezspace_role` và không phải admin/owner → redirect `/explore`
  */
 
-const PUBLIC_ROUTES = ["/dang-nhap"];
-const OPEN_ROUTES = ["/chinh-sach"];
+const PUBLIC_ROUTES = ["/login"];
+const OPEN_ROUTES = ["/policy"];
 const ADMIN_ROUTES = ["/admin"];
-const IGNORED_FROM_PATHS = ["/", "/kham-pha", "/ho-so", "/dang-nhap", "/chinh-sach"];
+const IGNORED_FROM_PATHS = ["/", "/explore", "/profile", "/login", "/policy"];
 
 function matchesRoute(pathname: string, routes: string[]): boolean {
   return routes.some((r) => pathname === r || pathname.startsWith(r + "/"));
@@ -34,9 +34,9 @@ export function proxy(request: NextRequest) {
   const token = request.cookies.get("ezspace_token")?.value?.trim();
   const role = request.cookies.get("ezspace_role")?.value?.trim();
 
-  // Trang gốc /: chưa đăng nhập thì vào thẳng /dang-nhap, đã có token thì vào /kham-pha
+  // Trang gốc /: chưa đăng nhập thì vào thẳng /dang-nhap, đã có token thì vào /explore
   if (pathname === "/") {
-    return NextResponse.redirect(new URL(token ? "/kham-pha" : "/dang-nhap", request.url));
+    return NextResponse.redirect(new URL(token ? "/explore" : "/login", request.url));
   }
 
   // Cho phép truy cập trang đăng nhập và các trang mở công khai
@@ -46,7 +46,7 @@ export function proxy(request: NextRequest) {
 
   // Chặn ngay từ server nếu chưa đăng nhập (tránh SSR/flash giao diện /kham-pha)
   if (!token) {
-    const loginUrl = new URL("/dang-nhap", request.url);
+    const loginUrl = new URL("/login", request.url);
     if (!IGNORED_FROM_PATHS.includes(pathname)) {
       loginUrl.searchParams.set("from", `${pathname}${search}`);
     }
@@ -56,7 +56,7 @@ export function proxy(request: NextRequest) {
   // Bảo vệ /admin nếu có cookie role không hợp lệ
   if (matchesRoute(pathname, ADMIN_ROUTES)) {
     if (role && role !== "admin" && role !== "owner") {
-      return NextResponse.redirect(new URL("/kham-pha", request.url));
+      return NextResponse.redirect(new URL("/explore", request.url));
     }
   }
 
