@@ -9,36 +9,36 @@ export default function BottomNav() {
 
   // Ẩn BottomNav trên các trang flow (có header back riêng)
   if (
-    pathname.startsWith("/dang-nhap") ||
+    pathname.startsWith("/login") ||
     pathname.startsWith("/admin") ||
-    pathname.startsWith("/ve/") ||
-    pathname.startsWith("/thanh-toan") ||
-    pathname.startsWith("/chi-duong") ||
-    pathname.startsWith("/bai") ||
-    pathname.startsWith("/dat-cho") ||
-    pathname.startsWith("/phuong-thuc-thanh-toan") ||
-    pathname.startsWith("/xe-cua-toi") ||
-    pathname.startsWith("/chinh-sach") ||
-    pathname.startsWith("/rut-tien") ||
-    pathname.startsWith("/chi-tiet-quy-tien")
+    pathname.startsWith("/tickets/") ||
+    pathname.startsWith("/payment") ||
+    pathname.startsWith("/directions") ||
+    pathname.startsWith("/lots") ||
+    pathname.startsWith("/booking") ||
+    pathname.startsWith("/payment-methods") ||
+    pathname.startsWith("/my-vehicles") ||
+    pathname.startsWith("/policy") ||
+    pathname.startsWith("/withdraw") ||
+    pathname.startsWith("/wallet")
   ) {
     return null;
   }
 
-  const isExplore = pathname === "/kham-pha" || pathname === "/";
-  const isTickets = pathname.startsWith("/lich-su");
-  const isVeDangDo = pathname.startsWith("/ve-dang-do");
+  const isExplore = pathname === "/explore" || pathname === "/";
+  const isTickets = pathname.startsWith("/history");
+  const isVeDangDo = pathname.startsWith("/active-tickets");
   const isProfile =
-    pathname.startsWith("/ho-so") ||
-    pathname.startsWith("/xe-cua-toi") ||
-    pathname.startsWith("/uu-dai");
+    pathname.startsWith("/profile") ||
+    pathname.startsWith("/my-vehicles") ||
+    pathname.startsWith("/offers");
 
   return (
     <nav className="w-full bg-white/95 backdrop-blur-xl border-t border-slate-200/90 rounded-t-[20px] px-2 pt-2.5 pb-3 shadow-[0_-4px_18px_rgba(0,0,0,0.04)] shrink-0 z-40">
       <div className="grid grid-cols-4 items-center">
         {/* Tab 1: Khám phá */}
         <Link
-          href="/kham-pha"
+          href="/explore"
           className={clsx(
             "flex flex-col items-center justify-center gap-1 transition active:scale-95",
             isExplore ? "text-[#2563EB]" : "text-[#64748B] hover:text-slate-700"
@@ -65,7 +65,7 @@ export default function BottomNav() {
 
         {/* Tab 2: Vé và lịch sử */}
         <Link
-          href="/lich-su"
+          href="/history"
           className={clsx(
             "flex flex-col items-center justify-center gap-1 transition active:scale-95",
             isTickets ? "text-[#2563EB]" : "text-[#64748B] hover:text-slate-700"
@@ -93,7 +93,7 @@ export default function BottomNav() {
 
         {/* Tab 3: Vé đang đỗ */}
         <Link
-          href="/ve-dang-do"
+          href="/active-tickets"
           className={clsx(
             "flex flex-col items-center justify-center gap-1 transition active:scale-95",
             isVeDangDo ? "text-[#2563EB]" : "text-[#64748B] hover:text-slate-700"
@@ -109,7 +109,7 @@ export default function BottomNav() {
 
         {/* Tab 4: Hồ sơ */}
         <Link
-          href="/ho-so"
+          href="/profile"
           className={clsx(
             "flex flex-col items-center justify-center gap-1 transition active:scale-95",
             isProfile ? "text-[#2563EB]" : "text-[#64748B] hover:text-slate-700"
