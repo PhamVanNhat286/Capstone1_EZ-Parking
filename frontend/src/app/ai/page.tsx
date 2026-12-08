@@ -183,7 +183,7 @@ function AIContent() {
           localStorage.setItem("ez_gps_coords", coordsStr);
           localStorage.setItem("ez_gps_status", "active");
           sessionStorage.removeItem("ezspace_gps_denied");
-        } catch {}
+        } catch { }
         if (isInteractive) {
           addToast("Đã định vị thành công!", "success");
         }
@@ -199,7 +199,7 @@ function AIContent() {
             localStorage.setItem("ez_gps_status", "denied");
             localStorage.removeItem("ez_gps_coords");
             sessionStorage.setItem("ezspace_gps_denied", "true");
-          } catch {}
+          } catch { }
           if (isInteractive) {
             setShowGpsHelpModal(true);
           }
@@ -237,7 +237,7 @@ function AIContent() {
                 sessionStorage.removeItem("ez_gps_coords");
                 localStorage.setItem("ez_gps_status", "denied");
                 sessionStorage.setItem("ez_gps_status", "denied");
-              } catch {}
+              } catch { }
             }
           };
 
@@ -255,7 +255,7 @@ function AIContent() {
               sessionStorage.removeItem("ez_gps_coords");
               localStorage.setItem("ez_gps_status", "denied");
               sessionStorage.setItem("ez_gps_status", "denied");
-            } catch {}
+            } catch { }
             if (userAction) {
               setShowGpsHelpModal(true);
             }
@@ -269,8 +269,30 @@ function AIContent() {
     }
   };
 
-  // Khởi động kiểm tra GPS khi vào trang
+  // Khởi động kiểm tra GPS khi vào trang (tôn trọng trạng thái tắt GPS của người dùng)
   useEffect(() => {
+    try {
+      const gpsStatus = sessionStorage.getItem("ez_gps_status");
+      const savedGps = sessionStorage.getItem("ez_gps_coords");
+      if (gpsStatus === "denied") {
+        setUserLocation(null);
+        setGpsDenied(true);
+        return;
+      }
+      if (gpsStatus === "active" && savedGps) {
+        const coords = JSON.parse(savedGps);
+        if (typeof coords?.lat === "number" && typeof coords?.lng === "number") {
+          setUserLocation({
+            latitude: coords.lat,
+            longitude: coords.lng,
+            label: "GPS của bạn",
+          });
+          setGpsDenied(false);
+          return;
+        }
+      }
+    } catch { }
+
     checkAndRequestGps(false);
   }, []);
 
@@ -377,11 +399,9 @@ function AIContent() {
     const trimmed = textToSend.trim();
     if (!trimmed) return;
 
-    // Check GPS: If denied or not yet available, notify the user
-    if (gpsDenied || !userLocation) {
-      addToast("Cần bật GPS để xác định vị trí hiện tại của bạn", "error");
-      if (!gpsDenied && typeof window !== "undefined" && navigator.geolocation) {
-        navigator.geolocation.getCurrentPosition(
+    // Check GPS: If not denied and not yet available, try silently fetching location
+    if (!gpsDenied && !userLocation && typeof window !== "undefined" && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
           (pos) => {
             const latitude = pos.coords.latitude;
             const longitude = pos.coords.longitude;
@@ -398,7 +418,7 @@ function AIContent() {
               localStorage.setItem("ez_gps_coords", coordsStr);
               localStorage.setItem("ez_gps_status", "active");
               sessionStorage.removeItem("ezspace_gps_denied");
-            } catch {}
+            } catch { }
           },
           (err) => {
             if (err.code === err.PERMISSION_DENIED) {
@@ -409,12 +429,11 @@ function AIContent() {
                 localStorage.setItem("ez_gps_status", "denied");
                 localStorage.removeItem("ez_gps_coords");
                 sessionStorage.setItem("ezspace_gps_denied", "true");
-              } catch {}
+              } catch { }
             }
           },
           { enableHighAccuracy: true, timeout: 4000 }
         );
-      }
     }
 
     // 1. Add User message
@@ -584,115 +603,6 @@ function AIContent() {
           </button>
         </div>
       </div>
-
-      {/* THÔNG BÁO BẬT GPS NGAY DƯỚI HEADER NẾU ĐANG TẮT GPS */}
-      {(!userLocation || gpsDenied) && (
-        <div className="mx-3 mt-2 p-2.5 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/90 rounded-2xl flex items-center justify-between gap-2 shadow-xs z-20 animate-in fade-in slide-in-from-top-1 duration-200">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
-              <MapPin size={15} />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-amber-900 truncate">Bạn đang tắt định vị GPS</p>
-              <p className="text-[10px] text-amber-700 truncate">Bật GPS để AI tìm bãi đỗ xe gần bạn nhất</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => checkAndRequestGps(true)}
-            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-xs font-bold shrink-0 transition cursor-pointer shadow-xs"
-          >
-            Bật GPS
-          </button>
-        </div>
-      )}
-
-      {/* NẾU ĐÃ BẬT GPS THÌ HIỆN CHIP VỊ TRÍ GỌN GÀNG */}
-      {userLocation && (
-        <div className="mx-3 mt-2 px-3 py-1.5 bg-blue-50/80 border border-blue-200/70 rounded-xl flex items-center justify-between text-xs text-blue-800 z-20">
-          <div className="flex items-center gap-1.5 truncate">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-            <span className="font-semibold text-[11px] truncate">
-              📍 Vị trí: {userLocation.label || `${userLocation.latitude.toFixed(4)}, ${userLocation.longitude.toFixed(4)}`}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowLocationPicker(true)}
-            className="text-[10px] font-bold text-blue-600 hover:underline shrink-0 ml-2 cursor-pointer"
-          >
-            Đổi
-          </button>
-        </div>
-      )}
-
-      {/* Location Picker Popover */}
-      <AnimatePresence>
-        {showLocationPicker && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="absolute top-28 right-4 left-4 bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-40 space-y-3"
-          >
-            <div className="flex justify-between items-center pb-2 border-b border-slate-100">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                <Compass size={14} className="text-blue-600" /> Vị trí hỗ trợ AI
-              </span>
-              <button onClick={() => setShowLocationPicker(false)} className="text-slate-400 p-1 hover:text-slate-600">
-                <X size={16} />
-              </button>
-            </div>
-
-            <button
-              onClick={handleGetLocation}
-              disabled={isLocating}
-              className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white py-2.5 rounded-xl text-xs font-bold active:scale-95 transition shadow-sm"
-            >
-              {isLocating ? <Loader2 size={15} className="animate-spin" /> : <Navigation size={15} />}
-              {isLocating ? "Đang dò GPS..." : "Lấy vị trí GPS hiện tại"}
-            </button>
-
-            <div className="text-[11px] font-semibold text-slate-400 pt-1">Hoặc chọn điểm thử nghiệm:</div>
-            <div className="space-y-1.5">
-              {PRESET_LOCATIONS.map((loc) => (
-                <button
-                  key={loc.label}
-                  onClick={() => {
-                    setUserLocation(loc);
-                    setShowLocationPicker(false);
-                    addToast(`Đã chọn vị trí: ${loc.label}`, "info");
-                  }}
-                  className={clsx(
-                    "w-full text-left px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between transition-colors",
-                    userLocation?.label === loc.label
-                      ? "bg-blue-50 text-blue-600 border border-blue-200"
-                      : "bg-slate-50 text-slate-700 hover:bg-slate-100"
-                  )}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <MapPin size={13} className="text-slate-400" />
-                    {loc.label}
-                  </span>
-                  {userLocation?.label === loc.label && <CheckCircle2 size={14} className="text-blue-600" />}
-                </button>
-              ))}
-            </div>
-
-            {userLocation && (
-              <button
-                onClick={() => {
-                  setUserLocation(null);
-                  setShowLocationPicker(false);
-                }}
-                className="w-full text-center text-xs font-bold text-rose-500 pt-1 hover:underline"
-              >
-                Hủy chia sẻ vị trí
-              </button>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* ================= 3. MAIN CHAT SCROLLER ================= */}
       <main className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-4 no-scrollbar relative z-10">
@@ -1012,6 +922,80 @@ function AIContent() {
       {/* ================= 4. INPUT BAR SECTION ================= */}
       <div className="relative z-20 px-3 py-2 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_16px_rgba(0,0,0,0.03)] shrink-0">
 
+        {/* Popup bật / tắt GPS ngay phía trên nút GPS */}
+        <AnimatePresence>
+          {showLocationPicker && (
+            <>
+              <div
+                className="fixed inset-0 z-30"
+                onClick={() => setShowLocationPicker(false)}
+              />
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                transition={{ duration: 0.15 }}
+                className="absolute bottom-full right-3 mb-2 w-60 bg-white rounded-2xl shadow-xl border border-slate-200 p-3.5 z-40 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={clsx(
+                        "w-2.5 h-2.5 rounded-full shrink-0",
+                        userLocation ? "bg-emerald-500" : "bg-slate-300"
+                      )}
+                    />
+                    <span className="text-xs font-bold text-slate-800">
+                      {userLocation ? "GPS đang bật" : "GPS đang tắt"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowLocationPicker(false)}
+                    className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+
+                {userLocation ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserLocation(null);
+                      setGpsDenied(true);
+                      setShowLocationPicker(false);
+                      try {
+                        sessionStorage.setItem("ez_gps_status", "denied");
+                        sessionStorage.removeItem("ez_gps_coords");
+                        localStorage.setItem("ez_gps_status", "denied");
+                        localStorage.removeItem("ez_gps_coords");
+                      } catch { }
+                      addToast("Đã tắt định vị GPS", "info");
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold active:scale-95 transition cursor-pointer"
+                  >
+                    Tắt GPS
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isLocating}
+                    onClick={() => {
+                      setShowLocationPicker(false);
+                      checkAndRequestGps(true);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95 transition shadow-sm cursor-pointer disabled:opacity-60"
+                  >
+                    {isLocating ? <Loader2 size={14} className="animate-spin" /> : <Navigation size={14} />}
+                    <span>{isLocating ? "Đang dò GPS..." : "Bật GPS"}</span>
+                  </button>
+                )}
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
+
         {/* Chat Input Field */}
         <form
           onSubmit={(e) => {
@@ -1053,23 +1037,13 @@ function AIContent() {
           {/* Nút Định vị 📍 trên thanh chat */}
           <button
             type="button"
-            onClick={() => {
-              if (userLocation) {
-                setShowLocationPicker(true);
-              } else {
-                checkAndRequestGps(true);
-              }
-            }}
-            title={
-              userLocation
-                ? `Đang dùng GPS (${userLocation.label || "Vị trí của bạn"}) - Bấm để xem/đổi`
-                : "Bấm để bật định vị GPS"
-            }
+            onClick={() => setShowLocationPicker((prev) => !prev)}
+            title={userLocation ? "GPS đang bật - Bấm để bật/tắt" : "GPS đang tắt - Bấm để bật/tắt"}
             className={clsx(
               "w-11 h-11 rounded-[14px] flex items-center justify-center transition-all shrink-0 active:scale-95 cursor-pointer border",
               userLocation
                 ? "bg-blue-50 text-blue-600 border-blue-200 shadow-xs"
-                : "bg-amber-50 text-amber-600 border-amber-300 animate-pulse"
+                : "bg-slate-50 text-slate-400 border-slate-200 hover:text-blue-600 hover:border-blue-200"
             )}
           >
             <MapPin size={18} />

@@ -209,9 +209,6 @@ function PaymentResult() {
               <p className="text-2xl font-black text-slate-900 mt-0.5">
                 {Number(depositDisplay).toLocaleString('vi-VN')} đ
               </p>
-              <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800">
-                Được khấu trừ 100% khi trả xe
-              </span>
             </div>
           )}
         </section>

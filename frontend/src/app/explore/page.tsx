@@ -120,8 +120,11 @@ function ExploreContent() {
           setIsLocating(false);
           setCurrentArea("Vị trí hiện tại");
           try {
-            sessionStorage.setItem("ez_gps_coords", JSON.stringify({ lat: latitude, lng: longitude }));
+            const coordsStr = JSON.stringify({ lat: latitude, lng: longitude });
+            sessionStorage.setItem("ez_gps_coords", coordsStr);
             sessionStorage.setItem("ez_gps_status", "active");
+            localStorage.setItem("ez_gps_coords", coordsStr);
+            localStorage.setItem("ez_gps_status", "active");
           } catch { }
         },
         (error) => {
@@ -469,10 +472,7 @@ function ExploreContent() {
             <h2 className="text-[14px] font-extrabold text-slate-900 tracking-tight flex items-center gap-1 mt-0.5">
               {userName} 👋
             </h2>
-            <button
-              onClick={() => setSheetContent("area")}
-              className="flex items-center gap-1 text-[11px] text-blue-600 font-semibold mt-0.5 hover:underline text-left min-h-[16px]"
-            >
+            <div className="flex items-center gap-1 text-[11px] text-blue-600 font-semibold mt-0.5 text-left min-h-[16px] select-none">
               <div className="relative flex items-center justify-center">
                 <MapPin size={12} className={isGpsActive ? "text-emerald-600" : "text-blue-600"} />
                 {isGpsActive && (
@@ -480,13 +480,10 @@ function ExploreContent() {
                 )}
               </div>
               {currentArea ? (
-                <>
-                  <span className="truncate max-w-[130px]">{currentArea}</span>
-                  <ChevronDown size={12} className="shrink-0 text-slate-400" />
-                </>
+                <span className="truncate max-w-[130px]">{currentArea}</span>
               ) : null}
               {isLocating && <span className="text-[9px] text-slate-400 animate-pulse">(Đang dò...)</span>}
-            </button>
+            </div>
           </div>
         </div>
 
@@ -503,6 +500,8 @@ function ExploreContent() {
                 try {
                   sessionStorage.setItem("ez_gps_status", "denied");
                   sessionStorage.removeItem("ez_gps_coords");
+                  localStorage.setItem("ez_gps_status", "denied");
+                  localStorage.removeItem("ez_gps_coords");
                 } catch { }
               } else {
                 // Yêu cầu bật lại GPS
@@ -1144,51 +1143,6 @@ function ExploreContent() {
           >
             Đánh dấu đã đọc tất cả
           </button>
-        </div>
-      </BottomSheet>
-
-      {/* Area Selector BottomSheet */}
-      <BottomSheet isOpen={sheetContent === "area"} onClose={() => setSheetContent("none")} title="Chọn khu vực đỗ xe">
-        <div className="space-y-2">
-          {/* Nút định vị GPS trực tiếp */}
-          <button
-            onClick={() => {
-              requestGpsLocation();
-              setSheetContent("none");
-            }}
-            className="w-full text-left px-4 py-3.5 rounded-2xl font-bold transition-all active:scale-95 flex items-center justify-between bg-gradient-to-r from-blue-600 to-blue-700 text-white shadow-md shadow-blue-500/25 mb-3"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center">
-                <Navigation size={16} className={isLocating ? "animate-spin" : ""} />
-              </div>
-              <div>
-                <p className="text-xs font-black">Vị trí GPS hiện tại</p>
-                <p className="text-[10px] text-blue-100 font-medium">Tự động tìm bãi gần bạn nhất</p>
-              </div>
-            </div>
-            <span className="text-xs bg-white/20 px-2 py-0.5 rounded-md">Bật ngay</span>
-          </button>
-
-          {["Hải Châu", "Sơn Trà", "Thanh Khê", "Ngũ Hành Sơn", "Liên Chiểu"].map((dist) => (
-            <button
-              key={dist}
-              onClick={() => {
-                setCurrentArea(`${dist}, Đà Nẵng`);
-                setSearchQuery(dist);
-                setSheetContent("none");
-              }}
-              className={clsx(
-                "w-full text-left px-4 py-3.5 rounded-2xl font-bold transition-colors active:scale-95 flex items-center justify-between",
-                currentArea.includes(dist)
-                  ? "bg-blue-600 text-white shadow-md shadow-blue-500/20"
-                  : "bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-100"
-              )}
-            >
-              <span>Quận {dist}</span>
-              {currentArea.includes(dist) && <CheckCircle size={16} className="text-white" />}
-            </button>
-          ))}
         </div>
       </BottomSheet>
 
