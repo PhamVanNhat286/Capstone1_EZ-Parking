@@ -2,30 +2,13 @@
 
 import { Icon } from '@/components/Icon';
 import { useAdmin } from '@/context/AdminContext';
-import { MANAGER_ACTION, ROLE } from '@/lib/constants';
+import { ACTION_BADGE_MAP, MANAGER_ACTION, ROLE } from '@/lib/constants';
 import { dt, n } from '@/lib/format';
 import { LogRecord } from '@/lib/types';
 
 interface LogDetailModalProps {
   row: LogRecord;
 }
-
-const ACTION_BADGE_MAP: Record<string, string> = {
-  APPROVE_LOT: 'bg-green-100 text-green-700',
-  lot_created: 'bg-green-100 text-green-700',
-  HOLD_SPOT: 'bg-brand-tint text-brand',
-  UPDATE_SLOT: 'bg-brand-tint text-brand',
-  slot_updated: 'bg-brand-tint text-brand',
-  pricing_updated: 'bg-brand-tint text-brand',
-  lot_updated: 'bg-brand-tint text-brand',
-  USER_STATUS_CHANGED: 'bg-amber-100 text-amber-800',
-  LOT_STATUS_CHANGED: 'bg-amber-100 text-amber-800',
-  AUTO_CANCEL_HOLD_EXPIRED: 'bg-amber-100 text-amber-800',
-  AUTO_FORFEIT_ARRIVAL_EXPIRED: 'bg-red-100 text-red-700',
-  REJECT_LOT: 'bg-red-100 text-red-700',
-  reservation_cancelled: 'bg-red-100 text-red-700',
-  PLATFORM_SETTINGS_UPDATED: 'bg-brand-tint text-brand'
-};
 
 export function LogDetailModal({ row }: LogDetailModalProps) {
   const { notice } = useAdmin();

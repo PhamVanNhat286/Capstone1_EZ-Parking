@@ -30,7 +30,6 @@ export default function DashboardPage() {
     summary,
     refreshSummary,
     refreshTick,
-    setRefreshing,
     setErrorBanner,
     notice,
     modal
@@ -60,7 +59,6 @@ export default function DashboardPage() {
 
       const id = ++reqIdRef.current;
       if (rangeRequest) setRangeLoading(true);
-      setRefreshing(true);
 
       try {
         const queryParams = rangeRequest ? rangeRequest.params : appliedParams;
@@ -104,14 +102,13 @@ export default function DashboardPage() {
         setErrorBanner(msg);
         if (rangeRequest) notice(msg, 'bad');
       } finally {
-        setRefreshing(false);
         if (id === reqIdRef.current) setRangeLoading(false);
       }
     },
-    [appliedMode, appliedParams, modal.open, notice, rangeLoading, refreshSummary, setErrorBanner, setRefreshing]
+    [appliedMode, appliedParams, modal.open, notice, rangeLoading, refreshSummary, setErrorBanner]
   );
 
-  const { mutateLot } = useAdminActions(() => {
+  const { mutateLot, openLotDetail } = useAdminActions(() => {
     void fetchData(true);
   });
 
@@ -183,7 +180,7 @@ export default function DashboardPage() {
         <KpiCard
           label="Tổng người dùng"
           value={nf(u?.total)}
-          icon="groups"
+          icon="group"
           tone="brand"
           sub={`${nf(u?.customers)} khách hàng · ${nf(u?.managers)} chủ bãi`}
         />
@@ -354,15 +351,15 @@ export default function DashboardPage() {
       </SectionCard>
 
       <SectionCard
-        title={`Bãi đỗ xe chờ phê duyệt (${nf(l?.pending)})`}
-        subtitle="Kiểm duyệt các bãi đỗ xe mới đăng ký trước khi đưa vào vận hành."
+        title={`Bãi đỗ & Ô đỗ chờ phê duyệt (${nf(n(l?.pending) + n(s?.pending))})`}
+        subtitle="Kiểm duyệt bãi đỗ mới đăng ký và các ô đỗ mới do chủ bãi thêm trước khi mở khai thác."
         icon="pending_actions"
         iconTone="warn"
       >
         <DataTable
           headers={['Bãi đỗ & Địa chỉ', 'Chủ bãi', 'Sức chứa', 'Trạng thái', 'Thao tác']}
           hasRows={(data.pending || []).length > 0}
-          empty="Hiện không có bãi đỗ nào đang chờ phê duyệt"
+          empty="Hiện không có bãi đỗ hoặc ô đỗ nào đang chờ phê duyệt"
         >
           {(data.pending || []).map(x => (
             <tr key={x.id}>
@@ -372,23 +369,45 @@ export default function DashboardPage() {
               </td>
               <td>{x.managers || 'Chưa phân công'}</td>
               <td>{nf(x.capacity)} chỗ</td>
-              <td><Pill tone="pending" label="Chờ duyệt" /></td>
+              <td>
+                <Pill
+                  tone="pending"
+                  label={
+                    x.status === 'pending'
+                      ? 'Bãi chờ duyệt'
+                      : `${nf(x.slot_pending)} ô chờ duyệt`
+                  }
+                />
+              </td>
               <td>
                 <div className="flex min-w-[125px] flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ok whitespace-nowrap"
-                    onClick={() => void mutateLot('lot-approve', x)}
-                  >
-                    Duyệt
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger whitespace-nowrap"
-                    onClick={() => void mutateLot('lot-reject', x)}
-                  >
-                    Từ chối
-                  </button>
+                  {x.status === 'pending' ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ok whitespace-nowrap"
+                        onClick={() => void mutateLot('lot-approve', x)}
+                      >
+                        Duyệt
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger whitespace-nowrap"
+                        onClick={() => void mutateLot('lot-reject', x)}
+                      >
+                        Từ chối
+                      </button>
+                    </>
+                  ) : null}
+                  {n(x.slot_pending) > 0 ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ok whitespace-nowrap"
+                      onClick={() => void openLotDetail(x.id)}
+                    >
+                      Duyệt ô ({nf(x.slot_pending)})
+                    </button>
+                  ) : null}
                 </div>
               </td>
             </tr>

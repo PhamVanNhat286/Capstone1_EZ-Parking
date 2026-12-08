@@ -6,7 +6,7 @@ import { KpiCard } from '@/components/KpiCard';
 import { LogDetailModal } from '@/components/LogDetailModal';
 import { ErrorCard, LoadingCard } from '@/components/PageState';
 import { useAdmin } from '@/context/AdminContext';
-import { MANAGER_ACTION, ROLE } from '@/lib/constants';
+import { ACTION_BADGE_MAP, MANAGER_ACTION, ROLE } from '@/lib/constants';
 import { downloadCsv, downloadJson } from '@/lib/csv';
 import { dt, n, nf } from '@/lib/format';
 import { LogRecord, LogsResponse } from '@/lib/types';
@@ -17,9 +17,15 @@ type LogSourceTab = 'common' | 'manager';
 const COMMON_ACTIONS = [
   'APPROVE_LOT',
   'REJECT_LOT',
+  'CREATE_SLOT',
+  'APPROVE_SLOT',
+  'REJECT_SLOT',
   'LOT_STATUS_CHANGED',
   'USER_STATUS_CHANGED',
   'UPDATE_SLOT',
+  'slot_deleted',
+  'CHECK_IN',
+  'CHECK_OUT',
   'HOLD_SPOT',
   'AUTO_CANCEL_HOLD_EXPIRED',
   'AUTO_FORFEIT_ARRIVAL_EXPIRED',
@@ -34,24 +40,6 @@ const MANAGER_ACTIONS = [
   'reservation_cancelled',
   'report_viewed'
 ];
-
-const ACTION_BADGE_MAP: Record<string, string> = {
-  APPROVE_LOT: 'bg-green-100 text-green-700',
-  lot_created: 'bg-green-100 text-green-700',
-  HOLD_SPOT: 'bg-brand-tint text-brand',
-  UPDATE_SLOT: 'bg-brand-tint text-brand',
-  slot_updated: 'bg-brand-tint text-brand',
-  pricing_updated: 'bg-brand-tint text-brand',
-  lot_updated: 'bg-brand-tint text-brand',
-  report_viewed: 'bg-slate-100 text-slate-700',
-  USER_STATUS_CHANGED: 'bg-amber-100 text-amber-800',
-  LOT_STATUS_CHANGED: 'bg-amber-100 text-amber-800',
-  AUTO_CANCEL_HOLD_EXPIRED: 'bg-amber-100 text-amber-800',
-  AUTO_FORFEIT_ARRIVAL_EXPIRED: 'bg-red-100 text-red-700',
-  REJECT_LOT: 'bg-red-100 text-red-700',
-  reservation_cancelled: 'bg-red-100 text-red-700',
-  PLATFORM_SETTINGS_UPDATED: 'bg-brand-tint text-brand'
-};
 
 const ROLE_BADGE_MAP: Record<string, string> = {
   admin: 'bg-brand-tint text-brand',
@@ -178,7 +166,6 @@ export default function LogsPage() {
       id: n(x.id),
       source: 'manager',
       action: String(x.action_type || ''),
-      user_id: n(x.manager_id),
       actor: x.actor ? String(x.actor) : null,
       actor_email: x.actor_email ? String(x.actor_email) : '',
       actor_role: x.actor_role ? String(x.actor_role) : 'manager',
@@ -770,14 +757,12 @@ export default function LogsPage() {
 
                       {/* Hành động */}
                       <td className="px-4 py-4 align-top">
-                        <div className="flex flex-col gap-1">
-                          <span
-                            className={`inline-flex w-fit items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-bold ${actionBadge}`}
-                          >
-                            <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                            <span>{MANAGER_ACTION[log.action] || log.action}</span>
-                          </span>
-                        </div>
+                        <span
+                          className={`inline-flex w-fit items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-bold ${actionBadge}`}
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                          <span>{MANAGER_ACTION[log.action] || log.action}</span>
+                        </span>
                       </td>
 
                       {/* Đối tượng */}
@@ -824,8 +809,7 @@ export default function LogsPage() {
                           }
                           className="btn btn-sm ml-auto whitespace-nowrap"
                         >
-                          <Icon name="visibility" sizeClass="h-4 w-4" />
-                          <span>Chi tiết</span>
+                          Chi tiết
                         </button>
                       </td>
                     </tr>

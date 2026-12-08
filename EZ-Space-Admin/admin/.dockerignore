@@ -1,0 +1,11 @@
+**/node_modules
+backend/dist
+frontend/.next
+frontend/tsconfig.tsbuildinfo
+.env
+.env.local
+.git
+*.log
+coverage
+.DS_Store
+

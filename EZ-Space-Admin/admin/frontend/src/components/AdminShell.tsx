@@ -72,7 +72,7 @@ const NAV_ITEMS: NavMeta[] = [
     crumb: 'Cài đặt nền tảng',
     heading: 'Cài đặt nền tảng',
     subtitle:
-      'Thiết lập tham số giữ chỗ, mức tiền cọc, cổng thanh toán và chế độ bảo trì hệ thống.'
+      'Thiết lập tham số giữ chỗ, mức tiền cọc, tỷ lệ hoa hồng và chế độ bảo trì hệ thống.'
   }
 ];
 
@@ -139,7 +139,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
     );
   }
 
-  const pendingCount = n(summary?.lots?.pending);
+  const pendingCount = n(summary?.lots?.pending) + n(summary?.slots?.pending);
   const commPct = summary?.platform_config?.commission_rate ?? 5;
   const ownerPct = Math.round((100 - commPct) * 10) / 10;
   const isMaintenance = Boolean(summary?.platform_config?.maintenance_mode);

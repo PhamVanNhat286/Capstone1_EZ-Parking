@@ -181,7 +181,6 @@ export default function RevenuePage() {
     authenticated,
     refreshSummary,
     refreshTick,
-    setRefreshing,
     setErrorBanner,
     notice,
     modal
@@ -210,7 +209,6 @@ export default function RevenuePage() {
 
       const id = ++reqIdRef.current;
       if (rangeRequest) setRangeLoading(true);
-      setRefreshing(true);
 
       try {
         const queryParams = rangeRequest ? rangeRequest.params : appliedParams;
@@ -253,11 +251,10 @@ export default function RevenuePage() {
         setErrorBanner(msg);
         if (rangeRequest) notice(msg, 'bad');
       } finally {
-        setRefreshing(false);
         if (id === reqIdRef.current) setRangeLoading(false);
       }
     },
-    [appliedMode, appliedParams, modal.open, notice, rangeLoading, refreshSummary, setErrorBanner, setRefreshing]
+    [appliedMode, appliedParams, modal.open, notice, rangeLoading, refreshSummary, setErrorBanner]
   );
 
   useEffect(() => {

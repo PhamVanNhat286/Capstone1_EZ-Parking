@@ -27,7 +27,8 @@ export async function summary() {
            COUNT(*) FILTER (WHERE slot_type = 'standard')::int standard,
            COUNT(*) FILTER (WHERE slot_type = 'ev_charging')::int ev_charging,
            COUNT(*) FILTER (WHERE slot_type = 'large')::int large,
-           COUNT(*) FILTER (WHERE slot_type = 'disabled')::int disabled
+           COUNT(*) FILTER (WHERE slot_type = 'disabled')::int disabled,
+           COUNT(*) FILTER (WHERE COALESCE(approval_status, 'approved') = 'pending')::int pending
     FROM slots
   `);
 
@@ -62,8 +63,7 @@ export async function summary() {
     sessions,
     tickets,
     vehicles,
-    platform_config,
-    server_time: new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' })
+    platform_config
   };
 }
 
@@ -86,7 +86,6 @@ async function reservationStats(range: { from: unknown; to: unknown }) {
 export async function dashboard(params: RangeQueryParams = {}) {
   const config = await loadCurrentConfig();
   const commissionRate = config.commission_rate / 100;
-  const ownerPercent = Math.round((100 - config.commission_rate) * 10) / 10;
   const range = rangeDates(params.range || 'today', params);
   const todayRange = rangeDates('today');
   const a = [range.from, range.to];
@@ -97,29 +96,24 @@ export async function dashboard(params: RangeQueryParams = {}) {
   ]);
 
   const payments = await first(
-    `SELECT COUNT(*)::int transactions,
-            COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type IN ('deposit', 'final')), 0) received,
-            COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type = 'deposit'), 0) deposits,
-            COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type = 'final'), 0) finals,
-            COALESCE(SUM(amount) FILTER (WHERE payment_type = 'refund' AND status IN ('success', 'refunded')), 0) refunds,
-            COUNT(*) FILTER (WHERE status = 'success')::int successful
+    `SELECT COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type IN ('deposit', 'final')), 0) received,
+            COALESCE(SUM(amount) FILTER (WHERE payment_type = 'refund' AND status IN ('success', 'refunded')), 0) refunds
      FROM payments
      WHERE paid_at >= $1 AND paid_at < $2`,
     a
   );
 
   const hourly = await q(
-    `SELECT EXTRACT(HOUR FROM created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS "hour", status, COUNT(*)::int amount
+    `SELECT EXTRACT(HOUR FROM created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::int AS "hour", COUNT(*)::int amount
      FROM reservations
      WHERE created_at >= $1 AND created_at < $2
-     GROUP BY 1, status
+     GROUP BY 1
      ORDER BY "hour"`,
     a
   );
 
   const recent = await q(`
-    SELECT r.id, r.status, r.created_at, r.start_time, r.expected_end_time,
-           r.deposit_amount, r.total_amount,
+    SELECT r.id, r.status, r.created_at, r.deposit_amount,
            l.name lot_name, u.full_name customer,
            s.code slot_code, v.license_plate, v.vehicle_type
     FROM reservations r
@@ -132,23 +126,30 @@ export async function dashboard(params: RangeQueryParams = {}) {
   `);
 
   const pending = await q(`
-    SELECT l.id, l.name, l.address, l.capacity, l.open_time, l.close_time, l.created_at,
+    SELECT l.id, l.name, l.address, l.capacity, l.status,
+           (SELECT COUNT(*)::int
+            FROM slots s
+            WHERE s.parking_lot_id = l.id
+              AND COALESCE(s.approval_status, 'approved') = 'pending') slot_pending,
            STRING_AGG(DISTINCT u.full_name, ', ') managers
     FROM parking_lots l
     LEFT JOIN parking_lot_managers m ON m.parking_lot_id = l.id
     LEFT JOIN users u ON u.id = m.manager_id
     WHERE l.status = 'pending'
+       OR EXISTS (
+         SELECT 1 FROM slots s
+         WHERE s.parking_lot_id = l.id
+           AND COALESCE(s.approval_status, 'approved') = 'pending'
+       )
     GROUP BY l.id
     ORDER BY l.created_at ASC
     LIMIT 10
   `);
 
   const logs = await q(`
-    SELECT a.id, a.action, a.note, a.created_at, a.entity_type, a.entity_id,
-           u.full_name actor, l.name lot_name
+    SELECT a.id, a.action, a.note, a.created_at, u.full_name actor
     FROM audit_logs a
     LEFT JOIN users u ON u.id = a.user_id
-    LEFT JOIN parking_lots l ON l.id = a.parking_lot_id
     ORDER BY a.id DESC
     LIMIT 8
   `);
@@ -159,9 +160,7 @@ export async function dashboard(params: RangeQueryParams = {}) {
     today_books,
     payments: withRevenue(payments, commissionRate),
     commission: {
-      rate: commissionRate,
-      percent: config.commission_rate,
-      owner_percent: ownerPercent
+      percent: config.commission_rate
     },
     hourly,
     recent,

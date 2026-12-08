@@ -39,7 +39,7 @@ export async function user(params: Record<string, string>) {
 
   const reservations = await q(
     `SELECT r.id, l.name AS lot_name, s.code AS slot_code, v.license_plate, v.vehicle_type,
-            r.status, r.deposit_amount, r.total_amount, r.start_time, r.expected_end_time, r.created_at
+            r.status, r.deposit_amount, r.total_amount, r.created_at
      FROM reservations r
      JOIN parking_lots l ON l.id = r.parking_lot_id
      JOIN slots s ON s.id = r.slot_id

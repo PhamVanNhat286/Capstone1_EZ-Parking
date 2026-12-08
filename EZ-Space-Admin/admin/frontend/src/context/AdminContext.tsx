@@ -33,10 +33,7 @@ interface AdminContextValue {
   adminName: string;
   adminEmail: string;
   summary: SummaryResponse | null;
-  syncTime: string;
   refreshTick: number;
-  refreshing: boolean;
-  setRefreshing: (val: boolean) => void;
   errorBanner: string;
   setErrorBanner: (msg: string) => void;
   toast: ToastState;
@@ -62,9 +59,7 @@ export function AdminProvider({ children }: { children: ReactNode }) {
   const [adminName, setAdminName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
-  const [syncTime, setSyncTime] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
-  const [refreshing, setRefreshing] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
   const [toast, setToast] = useState<ToastState>({
     visible: false,
@@ -149,9 +144,6 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     try {
       const s = await api<SummaryResponse>('summary');
       setSummary(s);
-      if (s.server_time) {
-        setSyncTime(`Cập nhật: ${String(s.server_time).slice(11, 19)}`);
-      }
       return s;
     } catch {
       return null;
@@ -186,7 +178,6 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     setAdminName('');
     setAdminEmail('');
     setSummary(null);
-    setSyncTime('');
     setErrorBanner('');
     setAuthMessage('');
     closeModal();
@@ -205,7 +196,6 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       setAdminName('');
       setAdminEmail('');
       setSummary(null);
-      setSyncTime('');
       setAuthMessage('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
       closeModal();
     });
@@ -280,10 +270,7 @@ export function AdminProvider({ children }: { children: ReactNode }) {
         adminName,
         adminEmail,
         summary,
-        syncTime,
         refreshTick,
-        refreshing,
-        setRefreshing,
         errorBanner,
         setErrorBanner,
         toast,

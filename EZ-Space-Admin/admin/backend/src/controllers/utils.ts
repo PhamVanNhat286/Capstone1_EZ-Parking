@@ -25,11 +25,10 @@ export async function getActor(client: PoolClient, actorId?: unknown): Promise<n
   return Number(fallback.rows[0].id);
 }
 
-export interface AdminProfile {
+interface AdminProfile {
   id: number;
   full_name: string;
   email: string;
-  phone: string | null;
 }
 
 export async function getAdminProfile(userId: number): Promise<AdminProfile> {
@@ -40,9 +39,8 @@ export async function getAdminProfile(userId: number): Promise<AdminProfile> {
     id?: number;
     full_name?: string;
     email?: string;
-    phone?: string | null;
   }>(
-    `SELECT id, full_name, email, phone
+    `SELECT id, full_name, email
      FROM users
      WHERE id = $1 AND role = 'admin' AND status = 'active'
      LIMIT 1`,
@@ -54,7 +52,6 @@ export async function getAdminProfile(userId: number): Promise<AdminProfile> {
   return {
     id: Number(row.id),
     full_name: String(row.full_name),
-    email: String(row.email),
-    phone: row.phone ? String(row.phone) : null
+    email: String(row.email)
   };
 }

@@ -83,7 +83,7 @@ export default function UsersPage() {
         <KpiCard
           label="Tổng tài khoản"
           value={nf(items.length)}
-          icon="groups"
+          icon="group"
           tone="brand"
           sub={`${nf(items.filter(x => x.status === 'active').length)} đang hoạt động`}
         />

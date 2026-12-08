@@ -39,7 +39,11 @@ export default function LotsPage() {
   const filtered = useMemo(() => {
     const kw = search.toLocaleLowerCase('vi-VN');
     return items.filter(x => {
-      if (tab !== 'all' && x.status !== tab) return false;
+      if (tab === 'pending') {
+        if (x.status !== 'pending' && n(x.slot_pending) === 0) return false;
+      } else if (tab !== 'all' && x.status !== tab) {
+        return false;
+      }
       if (!search) return true;
       return Object.values(x).some(v =>
         String(v ?? '').toLocaleLowerCase('vi-VN').includes(kw)
@@ -71,6 +75,7 @@ export default function LotsPage() {
   }
 
   const count = (status: string) => items.filter(x => x.status === status).length;
+  const pendingSlotTotal = items.reduce((s, x) => s + n(x.slot_pending), 0);
 
   return (
     <>
@@ -91,10 +96,14 @@ export default function LotsPage() {
         />
         <KpiCard
           label="Chờ phê duyệt"
-          value={nf(count('pending'))}
+          value={nf(count('pending') + pendingSlotTotal)}
           icon="pending_actions"
           tone="warn"
-          sub="Cần quản trị viên thẩm định"
+          sub={
+            pendingSlotTotal > 0
+              ? `${nf(count('pending'))} bãi mới · ${nf(pendingSlotTotal)} ô mới chờ duyệt`
+              : 'Cần quản trị viên thẩm định'
+          }
         />
         <KpiCard
           label="Tạm ngừng / Từ chối"
@@ -151,6 +160,15 @@ export default function LotsPage() {
                   {nf(x.slot_total)} ô 2D · {nf(x.slot_available)} trống · {nf(x.slot_occupied)} đỗ ·{' '}
                   {nf(x.slot_holding)} giữ
                 </div>
+                {n(x.slot_pending) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => void openLotDetail(x.id)}
+                    className="mt-1 inline-flex items-center rounded-md border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900 hover:bg-amber-200"
+                  >
+                    {nf(x.slot_pending)} ô chờ duyệt
+                  </button>
+                ) : null}
               </td>
               <td>
                 <b>{x.vehicle_types || 'Chưa cấu hình'}</b>
@@ -173,6 +191,15 @@ export default function LotsPage() {
                   >
                     Chi tiết
                   </button>
+                  {n(x.slot_pending) > 0 ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ok whitespace-nowrap"
+                      onClick={() => void openLotDetail(x.id)}
+                    >
+                      Duyệt ô ({nf(x.slot_pending)})
+                    </button>
+                  ) : null}
                   {x.status === 'pending' ? (
                     <>
                       <button

@@ -10,12 +10,10 @@ export async function revenue(params: RangeQueryParams = {}) {
   const a = [range.from, range.to];
 
   const totals = await first(
-    `SELECT COUNT(*)::int transactions,
-            COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type IN ('deposit', 'final')), 0) received,
+    `SELECT COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type IN ('deposit', 'final')), 0) received,
             COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type = 'deposit'), 0) deposits,
             COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type = 'final'), 0) finals,
-            COALESCE(SUM(amount) FILTER (WHERE payment_type = 'refund' AND status IN ('success', 'refunded')), 0) refunds,
-            COUNT(*) FILTER (WHERE status = 'success' AND payment_type = 'deposit')::int paid_deposits
+            COALESCE(SUM(amount) FILTER (WHERE payment_type = 'refund' AND status IN ('success', 'refunded')), 0) refunds
      FROM payments
      WHERE paid_at >= $1 AND paid_at < $2`,
     a
@@ -65,7 +63,7 @@ export async function revenue(params: RangeQueryParams = {}) {
 
   const recent = await q<PaymentLike>(
     `SELECT p.id, p.reservation_id, p.provider, p.payment_type, p.amount, p.status,
-            p.transaction_ref, p.response_code, p.paid_at,
+            p.transaction_ref, p.paid_at,
             l.name lot_name, s.code slot_code, u.full_name customer, v.license_plate
      FROM payments p
      JOIN reservations r ON r.id = p.reservation_id

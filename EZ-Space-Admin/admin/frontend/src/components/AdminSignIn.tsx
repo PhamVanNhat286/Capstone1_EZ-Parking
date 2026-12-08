@@ -4,7 +4,6 @@ import { type FormEvent, useState } from 'react';
 import { api } from '@/lib/api';
 
 interface LoginApiResponse {
-  ok: boolean;
   role: 'admin' | 'manager';
   token?: string;
   user?: string;
@@ -76,12 +75,9 @@ export function AdminSignIn({ onAdminSuccess, initialMessage = '' }: AdminSignIn
             <path d="M7 10V7a5 5 0 0 1 10 0v3" />
           </svg>
         </div>
-        <h1 className="text-[21px] font-extrabold tracking-[-0.5px] sm:text-[23px]">
+        <h1 className="mb-6 text-[21px] font-extrabold tracking-[-0.5px] sm:text-[23px]">
           Đăng nhập Quản trị &amp; Đối tác
         </h1>
-        <p className="mb-6 mt-2.5 text-xs leading-[1.8] text-slate-500">
-          Hệ thống tự động nhận diện tài khoản Quản trị viên (Admin) hoặc Quản lý bãi xe (Partner).
-        </p>
         <form onSubmit={ev => void handleSubmit(ev)} className="grid gap-[17px]">
           <label className="grid gap-2 text-xs font-semibold text-[#53627b]">
             Email hoặc số điện thoại
@@ -120,9 +116,6 @@ export function AdminSignIn({ onAdminSuccess, initialMessage = '' }: AdminSignIn
             <span>{busy ? 'Đang đăng nhập…' : 'Đăng nhập hệ thống'}</span>
           </button>
         </form>
-        <footer className="mt-[22px] text-center text-[10px] leading-[1.8] text-slate-400">
-          Tự động chuyển hướng vào không gian làm việc tương ứng với vai trò tài khoản của bạn.
-        </footer>
       </section>
     </main>
   );

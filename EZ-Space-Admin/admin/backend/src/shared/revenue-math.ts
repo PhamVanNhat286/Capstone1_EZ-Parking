@@ -94,6 +94,6 @@ export function withReportRevenue<
     byVehicle: report.byVehicle.map(row => withRevenue(row, commissionRate)),
     byDay: report.byDay.map(row => withRevenue(row, commissionRate)),
     recent: report.recent.map(row => withPaymentRevenue(row, commissionRate)),
-    commission: { rate: commissionRate, basis: 'net_received' as const }
+    commission: { rate: commissionRate }
   };
 }

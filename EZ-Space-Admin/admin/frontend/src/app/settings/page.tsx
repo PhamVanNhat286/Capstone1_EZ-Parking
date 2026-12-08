@@ -3,10 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/Icon';
 import { ErrorCard, LoadingCard } from '@/components/PageState';
-import { Pill } from '@/components/Pill';
 import { useAdmin } from '@/context/AdminContext';
 import { api } from '@/lib/api';
-import { PAY_PROVIDER } from '@/lib/constants';
 import { money } from '@/lib/format';
 import { PlatformConfig, SettingsResponse } from '@/lib/types';
 import { useAdminPageData } from '@/lib/useAdminPageData';
@@ -21,16 +19,6 @@ export default function SettingsPage() {
   const [draft, setDraft] = useState<PlatformConfig | null>(null);
   const lastServerSnapshotRef = useRef<string>('');
   const [saving, setSaving] = useState(false);
-  const [pinging, setPinging] = useState(false);
-  const [pingState, setPingState] = useState<{
-    ok: boolean;
-    label: string;
-    detail: string;
-  }>({
-    ok: true,
-    label: 'Sandbox Ready · IPN Webhook',
-    detail: ''
-  });
 
   const serverConfig = data?.config;
   const serverSnapshot = serverConfig ? JSON.stringify(serverConfig) : '';
@@ -61,50 +49,7 @@ export default function SettingsPage() {
   }
 
   const defaults = data.defaults;
-  const providers = data.enums?.payment_providers || [];
-  const gatewayStatsMap = new Map(
-    (data.gateway_stats || []).map(item => [item.provider, item])
-  );
   const ownerShare = Math.round((100 - (Number(draft.commission_rate) || 0)) * 10) / 10;
-
-  async function handleCopyTerminal() {
-    try {
-      await navigator.clipboard.writeText(draft?.vnpay_tmn_code || '');
-      notice('Đã sao chép Terminal ID vào bộ nhớ tạm!');
-    } catch {
-      notice('Không thể sao chép Terminal ID.', 'bad');
-    }
-  }
-
-  async function handleTestPing() {
-    setPinging(true);
-    const start = performance.now();
-    try {
-      const res = await fetch('/api/health', { cache: 'no-store' });
-      const elapsed = Math.max(1, Math.round(performance.now() - start));
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const payload = (await res.json()) as { ok?: boolean; db?: string };
-      const detail = `HTTP 200 OK · Latency: ${elapsed}ms · DB: ${payload.db || 'postgresql'}`;
-      setPingState({
-        ok: true,
-        label: `Đã kết nối ổn định · ${elapsed}ms`,
-        detail
-      });
-      notice(`Kiểm tra kết nối thành công (${detail}).`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Không thể kết nối máy chủ.';
-      setPingState({
-        ok: false,
-        label: 'Mất kết nối máy chủ',
-        detail: `Lỗi: ${msg}`
-      });
-      notice(`Kiểm tra kết nối thất bại: ${msg}`, 'bad');
-    } finally {
-      setPinging(false);
-    }
-  }
 
   async function handleSaveChanges() {
     if (!draft) return;
@@ -353,150 +298,6 @@ export default function SettingsPage() {
               </div>
             </div>
           </div>
-        </div>
-      </section>
-
-      {/* KHỐI B: CẤU HÌNH CỔNG THANH TOÁN */}
-      <section className="space-y-5 rounded-[14px] border border-slate-200 bg-white p-6 shadow-card">
-        <div className="flex flex-col justify-between gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-tint text-brand">
-              <Icon name="payments" sizeClass="h-[22px] w-[22px]" />
-            </div>
-            <div>
-              <h2 className="text-[18px] font-extrabold text-slate-900">
-                Cổng thanh toán tích hợp
-              </h2>
-              <p className="text-xs font-medium text-slate-500">
-                Quản lý kết nối thanh toán đặt cọc và địa chỉ nhận thông báo giao dịch (IPN).
-              </p>
-            </div>
-          </div>
-
-          <div
-            className={`flex items-center gap-2 self-start rounded-lg border px-3 py-1.5 text-xs font-bold sm:self-auto ${
-              pingState.ok
-                ? 'border-green-200 bg-green-100 text-green-700'
-                : 'border-red-200 bg-red-100 text-red-700'
-            }`}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                pingState.ok ? 'animate-pulse bg-green-600' : 'bg-red-600'
-              }`}
-            />
-            <span>{pingState.label}</span>
-          </div>
-        </div>
-
-        {/* Supported Providers Strip */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-slate-500">Kênh hỗ trợ:</span>
-          {providers.map(provider => {
-            const stat = gatewayStatsMap.get(provider);
-            const statText = stat
-              ? `${stat.success_transactions} GD · ${money(stat.total_amount)}`
-              : '0 GD';
-            return (
-              <Pill
-                key={provider}
-                tone={provider === 'vnpay' ? 'brand' : provider === 'momo' ? 'warn' : 'ok'}
-                label={`${PAY_PROVIDER[provider] || provider} (${statText})`}
-              />
-            );
-          })}
-        </div>
-
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-          {/* Terminal ID */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="terminalIdInput" className="text-[13.5px] font-bold text-slate-800">
-                Mã định danh Terminal ID
-              </label>
-              <span className="text-[11px] font-semibold uppercase text-slate-400">
-                vnp_TmnCode
-              </span>
-            </div>
-            <div className="relative flex items-center">
-              <Icon
-                name="badge"
-                className="pointer-events-none absolute left-3.5 text-slate-400"
-                sizeClass="h-[18px] w-[18px]"
-              />
-              <input
-                id="terminalIdInput"
-                type="text"
-                value={draft.vnpay_tmn_code}
-                onChange={e =>
-                  setDraft(prev => (prev ? { ...prev, vnpay_tmn_code: e.target.value } : prev))
-                }
-                className="h-11 w-full rounded-lg border border-slate-300 bg-slate-50 pl-10 pr-24 font-mono text-[13px] font-semibold text-slate-800 focus:border-brand focus:bg-white focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => void handleCopyTerminal()}
-                className="absolute right-2 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:border-brand hover:text-brand"
-              >
-                Sao chép
-              </button>
-            </div>
-            <p className="text-xs text-slate-500">
-              Mã định danh trạm thanh toán dùng khi khởi tạo giao dịch đặt cọc.
-            </p>
-          </div>
-
-          {/* IPN Callback */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label htmlFor="ipnUrlInput" className="text-[13.5px] font-bold text-slate-800">
-                IPN Callback / Thanh toán cọc
-              </label>
-            </div>
-            <div className="relative flex items-center">
-              <Icon
-                name="webhook"
-                className="pointer-events-none absolute left-3.5 text-slate-400"
-                sizeClass="h-[18px] w-[18px]"
-              />
-              <input
-                id="ipnUrlInput"
-                type="text"
-                value={draft.ipn_webhook_url}
-                onChange={e =>
-                  setDraft(prev => (prev ? { ...prev, ipn_webhook_url: e.target.value } : prev))
-                }
-                className="h-11 w-full rounded-lg border border-slate-300 bg-slate-50 pl-10 pr-3 font-mono text-[13px] font-semibold text-brand focus:border-brand focus:bg-white focus:outline-none"
-              />
-            </div>
-            <p className="text-xs text-slate-500">
-              Địa chỉ nhận phản hồi trạng thái thanh toán tự động.
-              {pingState.detail ? (
-                <span
-                  className={`ml-2 font-mono font-bold ${
-                    pingState.ok ? 'text-green-700' : 'text-red-600'
-                  }`}
-                >
-                  [{pingState.detail}]
-                </span>
-              ) : null}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex justify-end border-t border-slate-100 pt-3">
-          <button
-            type="button"
-            disabled={pinging}
-            onClick={() => void handleTestPing()}
-            className="btn btn-sm h-9 whitespace-nowrap"
-          >
-            <Icon
-              name="sync"
-              sizeClass={`h-4 w-4 ${pinging ? 'animate-spin text-brand' : ''}`}
-            />
-            <span>{pinging ? 'Đang kiểm tra...' : 'Kiểm tra kết nối'}</span>
-          </button>
         </div>
       </section>
 

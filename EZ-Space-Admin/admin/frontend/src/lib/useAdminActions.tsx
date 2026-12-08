@@ -141,14 +141,17 @@ export function useAdminActions(onSuccess?: () => void) {
     async (id: number) => {
       try {
         const d = await api<LotDetailResponse>(`lots/${id}`);
-        openModal(`Chi tiết bãi đỗ: ${d.lot.name}`, <LotDetailModal data={d} />);
+        openModal(
+          `Chi tiết bãi đỗ: ${d.lot.name}`,
+          <LotDetailModal data={d} onChanged={onSuccess} />
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Không thể tải chi tiết bãi đỗ.';
         setErrorBanner(msg);
         notice(msg, 'bad');
       }
     },
-    [openModal, setErrorBanner, notice]
+    [openModal, setErrorBanner, notice, onSuccess]
   );
 
   const mutateLot = useCallback(

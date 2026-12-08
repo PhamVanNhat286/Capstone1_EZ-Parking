@@ -162,6 +162,12 @@ async function runDatabaseSeedCheck(): Promise<boolean> {
        SET password_hash = crypt('password123', gen_salt('bf', 10))
        WHERE password_hash LIKE '$2a$10$N9qo8uLOickgx2ZMRZoMye%'`
     );
+    await pool.query(`
+      ALTER TABLE slots
+        ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'approved',
+        ADD COLUMN IF NOT EXISTS approved_by BIGINT REFERENCES users(id),
+        ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+    `);
     return Number(countRes.rows[0]?.cnt || 0) > 0;
   } catch {
     return false;

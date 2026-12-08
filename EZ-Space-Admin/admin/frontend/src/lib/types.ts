@@ -26,6 +26,7 @@ export interface SummaryResponse {
     ev_charging: number;
     large: number;
     disabled: number;
+    pending?: number;
   };
   sessions: {
     total: number;
@@ -44,7 +45,6 @@ export interface SummaryResponse {
     ev: number;
   };
   platform_config?: PlatformConfig;
-  server_time: string;
 }
 
 export interface DateRangeDisplay {
@@ -55,9 +55,7 @@ export interface DateRangeDisplay {
 export interface DashboardResponse {
   range: DateRangeDisplay;
   commission?: {
-    rate: number;
     percent: number;
-    owner_percent: number;
   };
   books: {
     total: number;
@@ -71,25 +69,18 @@ export interface DashboardResponse {
   };
   today_books?: DashboardResponse['books'];
   payments: {
-    transactions: number;
     received: number;
-    deposits: number;
-    finals: number;
     refunds: number;
-    successful: number;
     net_received: number;
     admin_revenue: number;
     owner_revenue: number;
   };
-  hourly: Array<{ hour: number; status: string; amount: number }>;
+  hourly: Array<{ hour: number; amount: number }>;
   recent: Array<{
     id: number;
     status: string;
     created_at: string;
-    start_time: string;
-    expected_end_time: string;
     deposit_amount: number;
-    total_amount: number | null;
     lot_name: string;
     customer: string;
     slot_code: string;
@@ -101,9 +92,8 @@ export interface DashboardResponse {
     name: string;
     address: string;
     capacity: number;
-    open_time: string;
-    close_time: string;
-    created_at: string;
+    status?: string;
+    slot_pending?: number;
     managers: string | null;
   }>;
   logs: Array<{
@@ -111,10 +101,7 @@ export interface DashboardResponse {
     action: string;
     note: string | null;
     created_at: string;
-    entity_type: string | null;
-    entity_id: number | null;
     actor: string | null;
-    lot_name: string | null;
   }>;
 }
 
@@ -138,6 +125,7 @@ interface LotListItem {
   slot_available: number;
   slot_occupied: number;
   slot_holding: number;
+  slot_pending?: number;
   min_rate: number | null;
 }
 
@@ -154,6 +142,10 @@ interface LotSlot {
   slot_type: string;
   status: string;
   is_active: boolean;
+  approval_status?: string;
+  approved_by?: number | null;
+  approved_at?: string | null;
+  approver_name?: string | null;
 }
 
 interface PricingRule {
@@ -227,8 +219,6 @@ export interface UserDetailResponse {
     status: string;
     deposit_amount: number;
     total_amount: number | null;
-    start_time: string;
-    expected_end_time: string;
     created_at: string;
   }>;
 }
@@ -287,7 +277,6 @@ interface RevenuePaymentRow {
   amount: number;
   status: string;
   transaction_ref: string | null;
-  response_code: string | null;
   paid_at: string;
   lot_name: string;
   slot_code: string | null;
@@ -303,12 +292,10 @@ interface RevenuePaymentRow {
 export interface RevenueResponse {
   range: DateRangeDisplay;
   totals: {
-    transactions: number;
     received: number;
     deposits: number;
     finals: number;
     refunds: number;
-    paid_deposits: number;
     net_received: number;
     admin_revenue: number;
     owner_revenue: number;
@@ -320,7 +307,6 @@ export interface RevenueResponse {
   recent: RevenuePaymentRow[];
   commission: {
     rate: number;
-    basis: string;
   };
 }
 
@@ -328,7 +314,6 @@ export interface LogRecord {
   id: number;
   source: 'admin' | 'manager';
   action: string;
-  user_id?: number | null;
   actor: string | null;
   actor_email?: string | null;
   actor_role?: string | null;

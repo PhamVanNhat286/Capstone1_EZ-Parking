@@ -5,7 +5,7 @@ import { useAdmin } from '@/context/AdminContext';
 import { api } from '@/lib/api';
 
 export function useAdminPageData<T>(endpoint: string, errorFallback: string) {
-  const { authReady, authenticated, refreshSummary, refreshTick, setRefreshing, setErrorBanner, modal } =
+  const { authReady, authenticated, refreshSummary, refreshTick, setErrorBanner, modal } =
     useAdmin();
 
   const [data, setData] = useState<T | null>(null);
@@ -16,7 +16,6 @@ export function useAdminPageData<T>(endpoint: string, errorFallback: string) {
     async (silent = false) => {
       if (!silent && (document.hidden || modal.open)) return;
       const id = ++reqIdRef.current;
-      setRefreshing(true);
       try {
         const [, res] = await Promise.all([refreshSummary(), api<T>(endpoint)]);
         if (id !== reqIdRef.current) return;
@@ -28,11 +27,9 @@ export function useAdminPageData<T>(endpoint: string, errorFallback: string) {
         const msg = err instanceof Error ? err.message : errorFallback;
         setLoadError(msg);
         setErrorBanner(msg);
-      } finally {
-        setRefreshing(false);
       }
     },
-    [endpoint, errorFallback, modal.open, refreshSummary, setErrorBanner, setRefreshing]
+    [endpoint, errorFallback, modal.open, refreshSummary, setErrorBanner]
   );
 
   useEffect(() => {

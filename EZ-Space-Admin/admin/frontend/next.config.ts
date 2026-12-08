@@ -28,13 +28,7 @@ function loadRootEnv(): Record<string, string> {
 }
 
 const rootEnv = loadRootEnv();
-const backendPort =
-  process.env.ADMIN_PORT ||
-  process.env.BACKEND_PORT ||
-  rootEnv.ADMIN_PORT ||
-  rootEnv.BACKEND_PORT ||
-  '8000';
-const backendOrigin = process.env.ADMIN_API_ORIGIN || `http://127.0.0.1:${backendPort}`;
+const backendPort = process.env.ADMIN_PORT || rootEnv.ADMIN_PORT || '8000';
 const partnerOrigin =
   process.env.NEXT_PUBLIC_PARTNER_ORIGIN ||
   rootEnv.NEXT_PUBLIC_PARTNER_ORIGIN ||
@@ -50,7 +44,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: '/api/:path*',
-        destination: `${backendOrigin}/api/:path*`
+        destination: `http://127.0.0.1:${backendPort}/api/:path*`
       }
     ];
   }
