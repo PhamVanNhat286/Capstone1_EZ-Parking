@@ -107,6 +107,21 @@ export const sendOtpEmail = async (
   </html>
   `;
 
+  const googleScriptUrl = process.env.GOOGLE_SCRIPT_MAIL_URL?.trim();
+  if (googleScriptUrl) {
+    const response = await fetch(googleScriptUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ to: toEmail, subject, html }),
+      redirect: "follow",
+    });
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      throw new Error(`Google Apps Script mail failed (${response.status}): ${errText}`);
+    }
+    return;
+  }
+
   await transporter.sendMail({
     from: `"EZ-Space Parking" <${process.env.GMAIL_USER}>`,
     to: toEmail,
