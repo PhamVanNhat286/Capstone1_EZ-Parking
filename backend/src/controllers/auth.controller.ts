@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { query } from "../config/db";
+import { pool, query } from "../config/db";
 import { AuthRequest } from "../middlewares/auth.middleware";
 import { sendOtpEmail } from "../services/email.service";
 
@@ -54,6 +54,25 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       }
     }
 
+    const vehiclesToInsert: Array<{ license_plate: string; vehicle_name?: string; vehicle_type?: string }> =
+      Array.isArray(vehicles) && vehicles.length > 0
+        ? vehicles
+        : (license_plate && String(license_plate).trim() ? [{ license_plate, vehicle_name, vehicle_type }] : []);
+    const plates = vehiclesToInsert
+      .filter((v) => v?.license_plate && String(v.license_plate).trim())
+      .map((v) => String(v.license_plate).trim().toUpperCase());
+    if (new Set(plates).size !== plates.length) {
+      res.status(400).json({ success: false, message: "Có biển số xe bị nhập trùng." });
+      return;
+    }
+    if (plates.length) {
+      const linkedVehicle = await query("SELECT license_plate FROM vehicles WHERE license_plate = ANY($1::text[]) LIMIT 1", [plates]);
+      if (linkedVehicle.rows.length) {
+        res.status(409).json({ success: false, message: `Biển số ${linkedVehicle.rows[0].license_plate} đã thuộc tài khoản khác.` });
+        return;
+      }
+    }
+
     // Băm mật khẩu bằng bcrypt
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
@@ -64,46 +83,48 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       VALUES ($1, $2, $3, $4, $5, 'active')
       RETURNING id, full_name, email, phone, role, status, avatar_url, created_at;
     `;
-    const result = await query(insertSql, [cleanName, cleanEmail, cleanPhone, passwordHash, role]);
-    const newUser = result.rows[0];
+    const client = await pool.connect();
+    let newUser: any;
+    const initialVehicles: any[] = [];
+    try {
+      await client.query("BEGIN");
+      const result = await client.query(insertSql, [cleanName, cleanEmail, cleanPhone, passwordHash, role]);
+      newUser = result.rows[0];
 
-    // Tạo token JWT
+      // Một tài khoản có thể đăng ký nhiều xe; không thay đổi chủ sở hữu xe đã tồn tại.
+      for (let i = 0; i < vehiclesToInsert.length; i++) {
+        const v = vehiclesToInsert[i];
+        if (!v?.license_plate || !String(v.license_plate).trim()) continue;
+        const vPlate = String(v.license_plate).trim().toUpperCase();
+        const vType = v.vehicle_type === "SUV" || v.vehicle_type === "EV" ? v.vehicle_type : "Sedan";
+        const vName = v.vehicle_name && String(v.vehicle_name).trim()
+          ? String(v.vehicle_name).trim()
+          : (vType === "SUV" ? "SUV gầm cao" : vType === "EV" ? "Xe điện" : "Sedan cá nhân");
+        const vRes = await client.query(
+          `INSERT INTO vehicles (user_id, license_plate, vehicle_name, vehicle_type, is_default)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING id, license_plate, vehicle_name, vehicle_type, is_default, created_at;`,
+          [newUser.id, vPlate, vName, vType, i === 0]
+        );
+        initialVehicles.push(vRes.rows[0]);
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      if ((error as { code?: string }).code === "23505") {
+        res.status(409).json({ success: false, message: "Email, số điện thoại hoặc biển số đã được đăng ký. Vui lòng kiểm tra lại." });
+        return;
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+
     const token = jwt.sign(
       { id: Number(newUser.id), email: newUser.email, role: newUser.role },
       JWT_SECRET,
       { expiresIn: "7d" }
     );
-
-    // Nếu người dùng cung cấp thông tin xe khi đăng ký, lưu trực tiếp vào bảng vehicles (hỗ trợ nhiều xe)
-    let initialVehicles: any[] = [];
-    const vehiclesToInsert: Array<{ license_plate: string; vehicle_name?: string; vehicle_type?: string }> =
-      Array.isArray(vehicles) && vehicles.length > 0
-        ? vehicles
-        : (license_plate && String(license_plate).trim() ? [{ license_plate, vehicle_name, vehicle_type }] : []);
-
-    for (let i = 0; i < vehiclesToInsert.length; i++) {
-      const v = vehiclesToInsert[i];
-      if (!v || !v.license_plate || !String(v.license_plate).trim()) continue;
-      const vPlate = String(v.license_plate).trim().toUpperCase();
-      const vType = v.vehicle_type === "SUV" || v.vehicle_type === "EV" ? v.vehicle_type : "Sedan";
-      const vName = v.vehicle_name && String(v.vehicle_name).trim()
-        ? String(v.vehicle_name).trim()
-        : (vType === "SUV" ? "SUV gầm cao" : vType === "EV" ? "Xe điện" : "Sedan cá nhân");
-      const isDefault = i === 0;
-
-      try {
-        const vRes = await query(
-          `INSERT INTO vehicles (user_id, license_plate, vehicle_name, vehicle_type, is_default)
-           VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (license_plate) DO UPDATE SET user_id = $1, vehicle_name = $3, vehicle_type = $4, is_default = $5
-           RETURNING id, license_plate, vehicle_name, vehicle_type, is_default, created_at;`,
-          [newUser.id, vPlate, vName, vType, isDefault]
-        );
-        if (vRes.rows[0]) initialVehicles.push(vRes.rows[0]);
-      } catch (vErr) {
-        console.warn("Không thể liên kết xe trong lúc đăng ký:", vErr);
-      }
-    }
 
     res.status(201).json({
       success: true,
@@ -234,7 +255,7 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
 
     // Lấy thông tin người dùng
     const userSql = `
-      SELECT id, full_name, email, phone, role, status, avatar_url, created_at, updated_at
+      SELECT id, full_name, email, phone, role, status, avatar_url, COALESCE(wallet_balance, 0) AS wallet_balance, created_at, updated_at
       FROM users
       WHERE id = $1;
     `;
