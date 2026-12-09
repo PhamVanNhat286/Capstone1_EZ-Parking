@@ -7,6 +7,7 @@ import { API_BASE_URL } from '@/lib/config';
 import { getLotByIdApi } from '@/lib/api';
 import { lots } from '@/lib/mock/lots';
 import { calculateDetailedFee } from '@/lib/pricing';
+import { calculateVoucherDiscount, checkVoucherEligibility, findVoucherByCode } from '@/lib/vouchers';
 import { useStore } from '@/store';
 import { formatBookingRange } from '@/lib/booking-time';
 
@@ -31,6 +32,8 @@ export default function BankPaymentPage() {
   const router = useRouter();
   const booking = useStore((state) => state.activeBooking);
   const vehicles = useStore((state) => state.vehicles);
+  const history = useStore((state) => state.history);
+  const appliedVoucherCode = useStore((state) => state.appliedVoucherCode);
 
   const [attemptId, setAttemptId] = useState('');
   const [payment, setPayment] = useState<BankPayment | null>(null);
@@ -51,8 +54,21 @@ export default function BankPaymentPage() {
     hourlyRate || 15000,
     booking?.createdAt ? new Date(booking.createdAt) : new Date()
   );
-
   const vehicle = vehicles.find((item) => item.id === booking?.vehicleId);
+  const hasPastPaidBooking = history.some((h) => ['paid', 'entered', 'completed'].includes(h.status));
+  const voucherCtx = {
+    lotId: booking?.lotId,
+    lotName,
+    vehicleType: vehicle?.type,
+    hours,
+    startTime: booking?.startTime,
+    paymentMethod: 'bank' as const,
+    isFirstBooking: !hasPastPaidBooking,
+  };
+  const rawVoucher = findVoucherByCode(appliedVoucherCode);
+  const appliedVoucher = rawVoucher && checkVoucherEligibility(rawVoucher, voucherCtx).eligible ? rawVoucher : null;
+  const discountAmount = calculateVoucherDiscount(appliedVoucher, feeDetails.totalFee, feeDetails.averageRate, voucherCtx);
+  const finalEstimatedFee = Math.max(0, feeDetails.totalFee - discountAmount);
   const parkingTimeRange = formatBookingRange(booking?.startTime, booking?.endTime);
 
   const remaining = booking?.status === 'holding' ? Math.max(0, Math.ceil((booking.holdExpiresAt - now) / 1000)) : 0;
@@ -335,9 +351,19 @@ export default function BankPaymentPage() {
             <span>Thời lượng dự kiến</span>
             <strong className="text-slate-900">{hours} giờ</strong>
           </div>
+          {appliedVoucher && (
+            <div className="flex justify-between text-emerald-700 text-xs font-semibold">
+              <span>Ưu đãi ({appliedVoucher.code})</span>
+              <strong>{discountAmount > 0 ? `-${money(discountAmount)}` : appliedVoucher.discount}</strong>
+            </div>
+          )}
           <div className="border-t border-dashed border-slate-200 pt-3 flex justify-between items-center">
-            <span className="text-xs font-semibold text-slate-600">Tổng phí dự kiến ({hours}h x {money(feeDetails.averageRate)})</span>
-            <strong className="text-slate-900 font-extrabold">{money(feeDetails.totalFee)}</strong>
+            <span className="text-xs font-semibold text-slate-600">
+              {appliedVoucher && discountAmount > 0
+                ? 'Tổng phí sau ưu đãi'
+                : `Tổng phí dự kiến (${hours}h x ${money(feeDetails.averageRate)})`}
+            </span>
+            <strong className="text-slate-900 font-extrabold">{money(finalEstimatedFee)}</strong>
           </div>
           <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-3 flex justify-between items-center">
             <div>

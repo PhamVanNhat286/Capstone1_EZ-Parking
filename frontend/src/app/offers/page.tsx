@@ -22,88 +22,7 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 import { useStore } from "@/store";
-
-type Voucher = {
-  id: string;
-  code: string;
-  title: string;
-  discount: string;
-  category: "all" | "weekend" | "ev" | "new" | "airport";
-  badge: string;
-  badgeColor: string;
-  description: string;
-  minSpend?: string;
-  expiry: string;
-  applicableLots: string;
-};
-
-const VOUCHERS: Voucher[] = [
-  {
-    id: "v1",
-    code: "CUOITUAN20",
-    title: "Giảm 20% Phí Giữ Chỗ Cuối Tuần",
-    discount: "-20%",
-    category: "weekend",
-    badge: "Cuối tuần",
-    badgeColor: "bg-amber-50 text-amber-700 border-amber-200",
-    description: "Giảm trực tiếp 20% phí cọc giữ chỗ cho mọi lượt đặt bãi vào Thứ 7 và Chủ Nhật.",
-    minSpend: "Đơn bất kỳ",
-    expiry: "30/11/2026",
-    applicableLots: "Tất cả các bãi đỗ EZ-Space",
-  },
-  {
-    id: "v2",
-    code: "EVSACFREE",
-    title: "Tặng 1 Giờ Sạc Nhanh Xe Điện EV",
-    discount: "Free 1h",
-    category: "ev",
-    badge: "Sạc EV",
-    badgeColor: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    description: "Miễn phí 1 giờ sạc điện tại trụ sạc nhanh 60kW chuẩn Châu Âu khi đặt chỗ trước.",
-    minSpend: "Xe điện (EV)",
-    expiry: "15/12/2026",
-    applicableLots: "Bãi Cầu Rồng & Hải Châu A",
-  },
-  {
-    id: "v3",
-    code: "EZSPACE15K",
-    title: "Giảm 15.000₫ Cho Tài Xế Mới",
-    discount: "-15.000₫",
-    category: "new",
-    badge: "Bạn mới",
-    badgeColor: "bg-blue-50 text-blue-700 border-blue-200",
-    description: "Món quà chào mừng tài xế mới gia nhập cộng đồng đỗ xe thông minh EZ-Space Đà Nẵng.",
-    minSpend: "Lần đặt chỗ đầu tiên",
-    expiry: "31/12/2026",
-    applicableLots: "Toàn bộ hệ thống bãi đỗ",
-  },
-  {
-    id: "v4",
-    code: "VNPAYHOAN",
-    title: "Hoàn 100% Cọc Qua VNPay / MoMo",
-    discount: "Hoàn 100%",
-    category: "all",
-    badge: "Ví điện tử",
-    badgeColor: "bg-pink-50 text-pink-700 border-pink-200",
-    description: "Tự động hoàn 100% tiền cọc (50.000₫) về tài khoản nguồn khi quét mã QR vào bãi đúng giờ.",
-    minSpend: "Thanh toán qua ví điện tử",
-    expiry: "Vô thời hạn",
-    applicableLots: "Tất cả các bãi đỗ",
-  },
-  {
-    id: "v5",
-    code: "SANBAY30",
-    title: "Giảm 30% Gửi Xe Sân Bay (>24h)",
-    discount: "-30%",
-    category: "airport",
-    badge: "Sân bay",
-    badgeColor: "bg-indigo-50 text-indigo-700 border-indigo-200",
-    description: "Tiết kiệm tối đa chi phí gửi xe qua đêm cho chuyến công tác hoặc du lịch dài ngày tại Ga T1.",
-    minSpend: "Thời gian gửi từ 24h",
-    expiry: "25/12/2026",
-    applicableLots: "Bãi Sân bay Đà Nẵng T1",
-  },
-];
+import { VOUCHERS, type Voucher } from "@/lib/vouchers";
 
 export default function PromotionsPage() {
   const router = useRouter();
@@ -116,16 +35,10 @@ export default function PromotionsPage() {
 
   const handleCopyCode = (code: string) => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
-      navigator.clipboard.writeText(code).then(() => {
-        setCopiedCode(code);
-        addToast(`Đã sao chép mã ${code} vào bộ nhớ tạm!`, "success");
-        setTimeout(() => setCopiedCode(null), 2500);
-      });
-    } else {
-      setCopiedCode(code);
-      addToast(`Đã lưu mã: ${code}`, "success");
-      setTimeout(() => setCopiedCode(null), 2500);
+      void navigator.clipboard.writeText(code).catch(() => {});
     }
+    setCopiedCode(code);
+    setTimeout(() => setCopiedCode((prev) => (prev === code ? null : prev)), 2000);
   };
 
   const handleApplyCustomCode = (e: React.FormEvent) => {
@@ -139,11 +52,10 @@ export default function PromotionsPage() {
     const matched = VOUCHERS.find((v) => v.code === trimmed);
     if (matched) {
       handleCopyCode(matched.code);
-      addToast(`Áp dụng mã ${matched.code} thành công: ${matched.discount}`, "success");
+      setSelectedVoucher(matched);
       setPromoInput("");
     } else {
-      addToast(`Mã "${trimmed}" đã được kích hoạt cho tài khoản của bạn!`, "success");
-      setPromoInput("");
+      addToast(`Mã "${trimmed}" không tồn tại hoặc đã hết hạn`, "error");
     }
   };
 
@@ -155,7 +67,7 @@ export default function PromotionsPage() {
     <div className="relative h-full min-h-full overflow-hidden bg-[#F1F5F9] flex flex-col font-sans text-slate-800 antialiased selection:bg-blue-100 selection:text-blue-700">
 
       {/* FIXED HEADER */}
-      <header className="shrink-0 z-30 px-4 py-3 bg-[#F1F5F9] border-b border-slate-200/70 flex items-center justify-between">
+      <header className="shrink-0 z-30 px-4 py-3 bg-white border-b border-slate-200/70 flex items-center justify-between">
         <div className="flex items-center space-x-2.5">
           <button
             onClick={() => router.back()}
@@ -325,7 +237,7 @@ export default function PromotionsPage() {
                       {isCopied ? (
                         <>
                           <Check size={13} />
-                          <span>Đã lưu</span>
+                          <span>Đã chép</span>
                         </>
                       ) : (
                         <>
@@ -425,7 +337,7 @@ export default function PromotionsPage() {
                 onClick={() => setSelectedVoucher(null)}
                 className="py-2.5 px-3 rounded-xl bg-primary text-white font-bold text-xs hover:bg-primary-dark active:scale-95 transition cursor-pointer text-center"
               >
-                Đặt bãi ngay
+                Đặt ô ngay
               </Link>
             </div>
           </div>

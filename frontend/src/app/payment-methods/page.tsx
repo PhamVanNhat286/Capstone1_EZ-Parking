@@ -488,42 +488,15 @@ export default function PaymentMethodsPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <div className="grid grid-cols-2 gap-2">
-                {/* VNPay */}
-                <button
-                  type="button"
-                  onClick={() => setSelectedType("vnpay")}
-                  className={clsx(
-                    "p-3 rounded-xl border-2 flex flex-col items-center text-center transition-all cursor-pointer",
-                    selectedType === "vnpay"
-                      ? "border-blue-600 bg-blue-50/70 shadow-xs"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  )}
-                >
-                  <div className="w-9 h-9 rounded-lg bg-blue-600 text-white font-black text-xs flex items-center justify-center mb-1.5 shadow-xs">
-                    VNP
-                  </div>
-                  <span className="font-extrabold text-xs text-slate-900">VNPay</span>
-                  <span className="text-[10px] text-slate-400 mt-0.5 leading-tight">Quét mã QR</span>
-                </button>
-
-                {/* Internet Banking */}
-                <button
-                  type="button"
-                  onClick={() => setSelectedType("banking")}
-                  className={clsx(
-                    "p-3 rounded-xl border-2 flex flex-col items-center text-center transition-all cursor-pointer",
-                    selectedType === "banking"
-                      ? "border-slate-900 bg-slate-100/80 shadow-xs"
-                      : "border-slate-200 bg-white hover:bg-slate-50"
-                  )}
-                >
-                  <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center mb-1.5 shadow-xs">
-                    <Building2 size={16} />
-                  </div>
-                  <span className="font-extrabold text-xs text-slate-900">Banking</span>
-                  <span className="text-[10px] text-slate-400 mt-0.5 leading-tight">Tài khoản NH</span>
-                </button>
+              {/* Internet Banking */}
+              <div className="p-3 rounded-xl border-2 border-slate-900 bg-slate-100/80 shadow-xs flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <Building2 size={16} />
+                </div>
+                <div>
+                  <span className="font-extrabold text-xs text-slate-900 block">Banking</span>
+                  <span className="text-[10px] text-slate-500 leading-tight">Tài khoản ngân hàng</span>
+                </div>
               </div>
             </div>
 

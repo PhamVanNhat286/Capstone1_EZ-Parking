@@ -278,7 +278,6 @@ function ExploreContent() {
         if (transcript.trim()) {
           setSearchQuery(transcript.trim());
           setShowSearchHistory(false);
-          addToast(`Đã nhận diện: "${transcript.trim()}"`, "success");
         }
         setIsListening(false);
       };
@@ -448,7 +447,7 @@ function ExploreContent() {
     <div className="relative w-full h-full min-h-full overflow-hidden flex flex-col bg-[#F1F5F9] text-slate-800 font-sans">
 
       {/* ================= HEADER ================= */}
-      <header className="relative z-30 px-5 pt-2.5 pb-2.5 shrink-0 bg-[#F1F5F9] border-b border-slate-200/70 flex items-center justify-between">
+      <header className="relative z-30 px-5 pt-2.5 pb-2.5 shrink-0 bg-white border-b border-slate-200/70 flex items-center justify-between">
         {/* User Avatar + Greeting + Location */}
         <div className="flex items-center gap-2.5">
           <div className="relative">
