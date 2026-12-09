@@ -20,10 +20,10 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    if (password.length < 8) {
+    if (password.length < 8 || !/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
       res.status(400).json({
         success: false,
-        message: "Mật khẩu phải có ít nhất 8 ký tự",
+        message: "Mật khẩu phải có ít nhất 8 ký tự, bao gồm cả chữ và số",
       });
       return;
     }
@@ -703,10 +703,10 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
-    if (new_password.length < 8) {
+    if (new_password.length < 8 || !/[a-zA-Z]/.test(new_password) || !/[0-9]/.test(new_password)) {
       res.status(400).json({
         success: false,
-        message: "Mật khẩu mới phải từ 8 ký tự trở lên",
+        message: "Mật khẩu mới phải từ 8 ký tự trở lên, bao gồm cả chữ và số",
       });
       return;
     }

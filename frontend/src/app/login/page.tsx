@@ -360,6 +360,8 @@ export default function AuthPage() {
     }
     if (!regData.password || regData.password.length < 8) {
       errs.password = "Mật khẩu phải từ 8 ký tự trở lên";
+    } else if (!/[a-zA-Z]/.test(regData.password) || !/[0-9]/.test(regData.password)) {
+      errs.password = "Mật khẩu phải bao gồm cả chữ và số";
     }
     if (regData.password !== regData.confirmPassword) {
       errs.confirmPassword = "Mật khẩu xác nhận không khớp";
@@ -608,6 +610,8 @@ export default function AuthPage() {
     const errs: Record<string, string> = {};
     if (!forgotNewPassword || forgotNewPassword.length < 8) {
       errs.forgotNewPassword = "Mật khẩu mới phải từ 8 ký tự trở lên";
+    } else if (!/[a-zA-Z]/.test(forgotNewPassword) || !/[0-9]/.test(forgotNewPassword)) {
+      errs.forgotNewPassword = "Mật khẩu mới phải bao gồm cả chữ và số";
     }
     if (forgotNewPassword !== forgotConfirmPassword) {
       errs.forgotConfirmPassword = "Mật khẩu xác nhận không khớp";
@@ -1253,7 +1257,7 @@ export default function AuthPage() {
                       className={`block text-[11px] font-semibold mb-1 ${isDark ? "text-slate-300" : "text-slate-700"
                         }`}
                     >
-                      Mật khẩu (tối thiểu 8 ký tự) <span className="text-rose-500">*</span>
+                      Mật khẩu (tối thiểu 8 ký tự, gồm chữ và số) <span className="text-rose-500">*</span>
                     </label>
                     <div className="relative">
                       <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
@@ -1266,7 +1270,7 @@ export default function AuthPage() {
                           setRegData({ ...regData, password: e.target.value });
                           if (errors.password) setErrors({ ...errors, password: "" });
                         }}
-                        placeholder="••••••••"
+                        placeholder="Nhập mật khẩu"
                         className={`w-full pl-9 pr-10 py-2.5 rounded-xl text-xs border outline-none ${errors.password ? "border-rose-500" : ""
                           } ${isDark
                             ? "bg-slate-900/90 border-slate-700 text-white placeholder-slate-500"
@@ -1282,34 +1286,6 @@ export default function AuthPage() {
                       </button>
                     </div>
 
-                    {/* Password Strength Real-Time Bar */}
-                    {regData.password && (
-                      <div className="mt-1.5 space-y-1">
-                        <div
-                          className={`w-full rounded-full h-1 overflow-hidden ${isDark ? "bg-slate-800" : "bg-slate-200"
-                            }`}
-                        >
-                          <div
-                            className={`h-full ${passwordStrength.color} transition-all duration-300`}
-                            style={{ width: passwordStrength.width }}
-                          ></div>
-                        </div>
-                        <div className="flex items-center justify-between text-[10px]">
-                          <span
-                            className={
-                              isDark ? "text-slate-400" : "text-slate-500"
-                            }
-                          >
-                            Độ mạnh mật khẩu:
-                          </span>
-                          <span
-                            className={`font-semibold ${passwordStrength.textColor}`}
-                          >
-                            {passwordStrength.text}
-                          </span>
-                        </div>
-                      </div>
-                    )}
                     {errors.password && (
                       <p className="text-[10px] text-rose-500 mt-0.5 font-medium">
                         {errors.password}
@@ -2103,7 +2079,7 @@ export default function AuthPage() {
                           setForgotNewPassword(e.target.value);
                           if (errors.forgotNewPassword) setErrors((prev) => ({ ...prev, forgotNewPassword: "" }));
                         }}
-                        placeholder="Tối thiểu 8 ký tự"
+                        placeholder="Nhập mật khẩu mới"
                         className={`w-full pl-10 pr-10 py-3 rounded-2xl text-xs border transition-all outline-none ${errors.forgotNewPassword
                           ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
                           : ""
@@ -2121,24 +2097,6 @@ export default function AuthPage() {
                       <p className="text-[11px] text-rose-500 mt-1 font-medium">
                         {errors.forgotNewPassword}
                       </p>
-                    )}
-
-                    {/* Password Strength Indicator */}
-                    {forgotNewPassword && (
-                      <div className="mt-2 space-y-1">
-                        <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-300 ${forgotPassStrength.color}`}
-                            style={{ width: forgotPassStrength.width }}
-                          ></div>
-                        </div>
-                        <div className="flex justify-between items-center text-[10px]">
-                          <span className="text-slate-400">Độ mạnh mật khẩu:</span>
-                          <span className={`font-semibold ${forgotPassStrength.textColor}`}>
-                            {forgotPassStrength.text}
-                          </span>
-                        </div>
-                      </div>
                     )}
                   </div>
 
