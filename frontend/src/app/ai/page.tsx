@@ -354,7 +354,6 @@ function AIContent() {
         const transcript = e.results[0]?.[0]?.transcript || "";
         if (transcript.trim()) {
           setInput((prev) => (prev ? `${prev} ${transcript.trim()}` : transcript.trim()));
-          addToast(`Đã nhận diện: "${transcript.trim()}"`, "success");
         }
         setIsListeningSpeech(false);
       };

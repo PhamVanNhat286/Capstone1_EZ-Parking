@@ -52,9 +52,9 @@ SELECT setval('vehicles_id_seq', (SELECT MAX(id) FROM vehicles));
 -- Khop voi danh sach bai tren Frontend (app/page.tsx, mock/lots.ts)
 -- =============================================================
 INSERT INTO parking_lots (id, name, address, latitude, longitude, description, open_time, close_time, capacity, status, approved_by, approved_at) VALUES
-(1, 'Bai Hai Chau A', '15 Le Duan, Hai Chau, Da Nang', 16.0718000, 108.2222000, 'Bai do xe trung tam gan cau Song Han, co mai che va tram sac EV.', '00:00:00', '23:59:59', 80, 'active', 1, NOW()),
-(2, 'Bai Cau Rong', 'Son Tra, Da Nang (Gan chan Cau Rong)', 16.0610000, 108.2270000, 'Bai do xe thuan tien ngam Cau Rong phun lua cuoi tuan.', '06:00:00', '23:00:00', 120, 'active', 1, NOW()),
-(3, 'San bay Da Nang T1', 'San bay Quoc te Da Nang, Hai Chau', 16.0538000, 108.1995000, 'Bai do dai han gan ga quoc noi T1, an ninh 24/7.', '00:00:00', '23:59:59', 340, 'active', 1, NOW());
+(1, 'Bãi Hải Châu A', '15 Lê Duẩn, Hải Châu, Đà Nẵng', 16.0718000, 108.2222000, 'Bãi đỗ xe trung tâm gần cầu Sông Hàn, có mái che và trạm sạc EV.', '00:00:00', '23:59:59', 80, 'active', 1, NOW()),
+(2, 'Bãi Cầu Rồng', 'Đường Trần Hưng Đạo, Sơn Trà, Đà Nẵng (Chân Cầu Rồng)', 16.0610000, 108.2270000, 'Bãi đỗ xe thuận tiện ngắm Cầu Rồng phun lửa cuối tuần.', '06:00:00', '23:00:00', 120, 'active', 1, NOW()),
+(3, 'Sân bay Đà Nẵng T1', 'Ga T1, Sân bay Quốc tế Đà Nẵng, Hải Châu', 16.0538000, 108.1995000, 'Bãi đỗ dài hạn gần ga quốc nội T1, an ninh 24/7.', '00:00:00', '23:59:59', 340, 'active', 1, NOW());
 
 SELECT setval('parking_lots_id_seq', (SELECT MAX(id) FROM parking_lots));
 
@@ -147,11 +147,11 @@ INSERT INTO slots (parking_lot_id, code, row_index, col_index, slot_type, status
 -- 5. BANG GIA THEO GIO (PRICING_RULES)
 -- =============================================================
 INSERT INTO pricing_rules (parking_lot_id, name, start_time, end_time, hourly_rate, surcharge, effective_from, effective_to) VALUES
-(1, 'Gia tieu chuan ban ngay', '06:00:00', '18:00:00', 20000.00, 0.00, '2026-01-01', '2026-12-31'),
-(1, 'Gio cao diem toi', '18:00:00', '22:00:00', 20000.00, 5000.00, '2026-01-01', '2026-12-31'),
-(1, 'Gia qua dem', '22:00:00', '06:00:00', 15000.00, 0.00, '2026-01-01', '2026-12-31'),
-(2, 'Gia dong hang ngay', '06:00:00', '23:00:00', 15000.00, 0.00, '2026-01-01', '2026-12-31'),
-(3, 'Gia dai han san bay', '00:00:00', '23:59:59', 12000.00, 0.00, '2026-01-01', '2026-12-31');
+(1, 'Giá tiêu chuẩn ban ngày', '06:00:00', '18:00:00', 20000.00, 0.00, '2026-01-01', '2026-12-31'),
+(1, 'Giờ cao điểm tối', '18:00:00', '22:00:00', 20000.00, 5000.00, '2026-01-01', '2026-12-31'),
+(1, 'Giá qua đêm', '22:00:00', '06:00:00', 15000.00, 0.00, '2026-01-01', '2026-12-31'),
+(2, 'Giá đồng hạng ngày', '06:00:00', '23:00:00', 15000.00, 0.00, '2026-01-01', '2026-12-31'),
+(3, 'Giá dài hạn sân bay', '00:00:00', '23:59:59', 12000.00, 0.00, '2026-01-01', '2026-12-31');
 
 -- =============================================================
 -- 6. DON DAT CHO MAU (RESERVATIONS), THANH TOAN & VE QR

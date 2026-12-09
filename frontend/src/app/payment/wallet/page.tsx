@@ -8,6 +8,7 @@ import { lots } from '@/lib/mock/lots';
 import { getLotByIdApi, getWalletApi, payDepositApi } from '@/lib/api';
 import { formatBookingRange } from '@/lib/booking-time';
 import { calculateDetailedFee } from '@/lib/pricing';
+import { calculateVoucherDiscount, checkVoucherEligibility, findVoucherByCode } from '@/lib/vouchers';
 
 const DEPOSIT = 50_000;
 const money = (n: number) => Math.max(0, Math.round(n)).toLocaleString('vi-VN') + 'đ';
@@ -16,8 +17,10 @@ export default function WalletPaymentPage() {
   const router = useRouter();
   const booking = useStore((state) => state.activeBooking);
   const vehicles = useStore((state) => state.vehicles);
+  const history = useStore((state) => state.history);
   const user = useStore((state) => state.user);
   const walletBalance = useStore((state) => state.walletBalance ?? 0);
+  const appliedVoucherCode = useStore((state) => state.appliedVoucherCode);
   const setWalletBalance = useStore((state) => state.setWalletBalance);
   const payDeposit = useStore((state) => state.payDeposit);
   const addToast = useStore((state) => state.addToast);
@@ -39,8 +42,21 @@ export default function WalletPaymentPage() {
     hourlyRate,
     booking?.createdAt ? new Date(booking.createdAt) : new Date()
   );
-
   const vehicle = vehicles.find((item) => item.id === booking?.vehicleId);
+  const hasPastPaidBooking = history.some((h) => ['paid', 'entered', 'completed'].includes(h.status));
+  const voucherCtx = {
+    lotId: booking?.lotId,
+    lotName,
+    vehicleType: vehicle?.type,
+    hours,
+    startTime: booking?.startTime,
+    paymentMethod: 'wallet' as const,
+    isFirstBooking: !hasPastPaidBooking,
+  };
+  const rawVoucher = findVoucherByCode(appliedVoucherCode);
+  const appliedVoucher = rawVoucher && checkVoucherEligibility(rawVoucher, voucherCtx).eligible ? rawVoucher : null;
+  const discountAmount = calculateVoucherDiscount(appliedVoucher, feeDetails.totalFee, feeDetails.averageRate, voucherCtx);
+  const finalEstimatedFee = Math.max(0, feeDetails.totalFee - discountAmount);
   const parkingTimeRange = formatBookingRange(booking?.startTime, booking?.endTime);
 
   const remaining = booking?.status === 'holding' ? Math.max(0, Math.ceil((booking.holdExpiresAt - now) / 1000)) : 0;
@@ -236,9 +252,19 @@ export default function WalletPaymentPage() {
             <span>Thời lượng dự kiến</span>
             <strong className="text-slate-900">{hours} giờ</strong>
           </div>
+          {appliedVoucher && (
+            <div className="flex justify-between text-emerald-700 text-xs font-semibold">
+              <span>Ưu đãi ({appliedVoucher.code})</span>
+              <strong>{discountAmount > 0 ? `-${money(discountAmount)}` : appliedVoucher.discount}</strong>
+            </div>
+          )}
           <div className="border-t border-dashed border-slate-200 pt-3 flex justify-between items-center">
-            <span className="text-xs font-semibold text-slate-600">Tổng phí dự kiến ({hours}h x {money(feeDetails.averageRate)})</span>
-            <strong className="text-slate-900 font-extrabold">{money(feeDetails.totalFee)}</strong>
+            <span className="text-xs font-semibold text-slate-600">
+              {appliedVoucher && discountAmount > 0
+                ? 'Tổng phí sau ưu đãi'
+                : `Tổng phí dự kiến (${hours}h x ${money(feeDetails.averageRate)})`}
+            </span>
+            <strong className="text-slate-900 font-extrabold">{money(finalEstimatedFee)}</strong>
           </div>
           <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 flex justify-between items-center">
             <div>

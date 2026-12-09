@@ -381,37 +381,38 @@ function HistoryContent() {
     <div className="relative w-full h-full min-h-full overflow-hidden bg-[#F1F5F9] text-slate-800 font-sans flex flex-col">
       
       {/* ================= APP HEADER ================= */}
-      <header className="pt-3 pb-2 px-5 shrink-0 flex items-center justify-between z-30">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-lg bg-blue-600 text-white font-black text-xs flex items-center justify-center shadow-sm">
-              P
+      <header className="shrink-0 border-b border-slate-200 bg-white px-5 py-4 z-30">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-blue-600 text-white">
+              <History size={19} />
+            </span>
+            <div>
+              <h1 className="text-lg font-extrabold text-slate-900">Lịch sử đỗ xe</h1>
+              <p className="text-xs text-slate-500">Lịch sử các chuyến đỗ xe của bạn</p>
             </div>
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">Lịch sử đỗ xe</h1>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5 font-medium">Lịch sử các chuyến đỗ xe của bạn</p>
-        </div>
 
-        {/* Quick Actions Header */}
-        <div className="flex items-center gap-2">
-
-          <button
-            onClick={() => {
-              void loadHistoryFromApi();
-            }}
-            title="Làm mới"
-            aria-label="Làm mới"
-            className="w-9 h-9 rounded-full bg-white border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-600 active:scale-95 transition-transform hover:bg-slate-50"
-          >
-            <RotateCcw size={15} className={isLoadingDb ? "animate-spin text-blue-600" : ""} />
-          </button>
-          <button
-            onClick={() => setSearchOpen(!searchOpen)}
-            aria-label="Tìm kiếm vé"
-            className="w-9 h-9 rounded-full bg-white border border-slate-200/80 shadow-sm flex items-center justify-center text-slate-600 active:scale-95 transition-transform hover:bg-slate-50"
-          >
-            <Search size={16} />
-          </button>
+          {/* Quick Actions Header */}
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                void loadHistoryFromApi();
+              }}
+              title="Làm mới"
+              aria-label="Làm mới"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 active:scale-95 transition-transform hover:bg-slate-100"
+            >
+              <RotateCcw size={15} className={isLoadingDb ? "animate-spin text-blue-600" : ""} />
+            </button>
+            <button
+              onClick={() => setSearchOpen(!searchOpen)}
+              aria-label="Tìm kiếm vé"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-slate-200 bg-slate-50 text-slate-600 active:scale-95 transition-transform hover:bg-slate-100"
+            >
+              <Search size={16} />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -422,7 +423,7 @@ function HistoryContent() {
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            className="overflow-hidden px-5 pb-2"
+            className="overflow-hidden px-5 pt-3 pb-1"
           >
             <div className="relative flex items-center">
               <Search size={16} className="text-slate-400 absolute left-3.5" />
@@ -447,7 +448,7 @@ function HistoryContent() {
       </AnimatePresence>
 
       {/* ================= SCROLLABLE CONTENT AREA ================= */}
-      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pb-4 space-y-4 pt-1">
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pb-4 space-y-4 pt-3">
         
         {/* Filter Chips */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
@@ -484,21 +485,16 @@ function HistoryContent() {
           <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm text-center">
             <span className="text-[10px] font-semibold text-slate-400 uppercase">Tổng lượt đỗ</span>
             <div className="text-lg font-black text-slate-900 mt-0.5">{completedTrips.length} lượt</div>
-            <span className="text-[9px] text-emerald-600 font-bold flex items-center justify-center gap-0.5">
-              <TrendingUp size={10} /> {tripsThisMonth} tháng này
-            </span>
           </div>
 
           <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm text-center">
             <span className="text-[10px] font-semibold text-slate-400 uppercase">Tổng chi tiêu</span>
             <div className="text-lg font-black text-blue-600 mt-0.5">{totalSpent.toLocaleString("vi-VN")}đ</div>
-            <span className="text-[9px] text-slate-400 font-medium">VNĐ</span>
           </div>
 
           <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm text-center">
             <span className="text-[10px] font-semibold text-slate-400 uppercase">Tổng thời gian</span>
             <div className="text-lg font-black text-slate-900 mt-0.5">{totalHours.toLocaleString("vi-VN", { maximumFractionDigits: 1 })} giờ</div>
-            <span className="text-[9px] text-slate-400 font-medium">Các lượt hoàn thành</span>
           </div>
         </div>
 

@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Building2, CalendarClock, CarFront, Clock3, Info, Landmark, MapPin, ShieldCheck, Wallet } from "lucide-react";
+import { ArrowLeft, Building2, CalendarClock, CarFront, Clock3, Info, Landmark, MapPin, ShieldCheck, Tag, Wallet, X } from "lucide-react";
 import { getLotByIdApi, releaseSpotApi } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
 import { useStore } from "@/store";
 import { calculateDetailedFee } from "@/lib/pricing";
 import { formatBookingTime, parseBookingTime } from "@/lib/booking-time";
+import { calculateVoucherDiscount, checkVoucherEligibility, findVoucherByCode } from "@/lib/vouchers";
 
 const DEPOSIT = 50_000;
 const money = (n: number) => Math.max(0, Math.round(n)).toLocaleString("vi-VN") + "đ";
@@ -31,8 +32,12 @@ export default function CheckoutPage() {
   const router = useRouter();
   const booking = useStore((s) => s.activeBooking);
   const vehicles = useStore((s) => s.vehicles);
+  const history = useStore((s) => s.history);
   const user = useStore((s) => s.user);
   const walletBalance = useStore((s) => s.walletBalance ?? 0);
+  const appliedVoucherCode = useStore((s) => s.appliedVoucherCode);
+  const applyVoucher = useStore((s) => s.applyVoucher);
+  const clearVoucher = useStore((s) => s.clearVoucher);
   const releaseSpot = useStore((s) => s.releaseSpot);
   const addToast = useStore((s) => s.addToast);
   const [ready, setReady] = useState(false);
@@ -40,6 +45,7 @@ export default function CheckoutPage() {
   const [method, setMethod] = useState<Method>("wallet");
   const [agree, setAgree] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
   const fallback = lots.find((l) => l.id === booking?.lotId) || lots[0];
   const [lotName, setLotName] = useState(fallback.name);
   const [address, setAddress] = useState(fallback.address);
@@ -52,6 +58,46 @@ export default function CheckoutPage() {
 
   const bookingStart = parseBookingTime(booking?.startTime);
   const feeDetails = calculateDetailedFee(booking?.lotId || "1", bookingStart ? `${String(bookingStart.getHours()).padStart(2, "0")}:${String(bookingStart.getMinutes()).padStart(2, "0")}` : "", hours, rate, bookingStart || new Date());
+  const hasPastPaidBooking = history.some((h) => ["paid", "entered", "completed"].includes(h.status));
+  const voucherCtx = {
+    lotId: booking?.lotId,
+    lotName,
+    vehicleType: vehicle?.type,
+    hours,
+    startTime: booking?.startTime,
+    paymentMethod: method,
+    isFirstBooking: !hasPastPaidBooking,
+  };
+  const rawVoucher = findVoucherByCode(appliedVoucherCode);
+  const appliedVoucher = rawVoucher && checkVoucherEligibility(rawVoucher, voucherCtx).eligible ? rawVoucher : null;
+  const discountAmount = calculateVoucherDiscount(appliedVoucher, feeDetails.totalFee, feeDetails.averageRate, voucherCtx);
+  const finalEstimatedFee = Math.max(0, feeDetails.totalFee - discountAmount);
+
+  useEffect(() => {
+    if (rawVoucher && !checkVoucherEligibility(rawVoucher, voucherCtx).eligible) {
+      clearVoucher();
+    }
+  }, [rawVoucher, method, booking?.lotId, vehicle?.type, hours, booking?.startTime, lotName, hasPastPaidBooking, clearVoucher]);
+
+  const handleApplyPromo = () => {
+    const trimmed = promoInput.trim().toUpperCase();
+    if (!trimmed) {
+      addToast("Vui lòng nhập mã ưu đãi", "error");
+      return;
+    }
+    const matched = findVoucherByCode(trimmed);
+    if (!matched) {
+      addToast(`Mã "${trimmed}" không hợp lệ hoặc đã hết hạn`, "error");
+      return;
+    }
+    const eligibility = checkVoucherEligibility(matched, voucherCtx);
+    if (!eligibility.eligible) {
+      addToast(eligibility.reason || "Đơn đặt chỗ chưa đủ điều kiện áp dụng mã này", "error");
+      return;
+    }
+    applyVoucher(matched.code);
+    setPromoInput("");
+  };
 
   useEffect(() => { setReady(true); const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
   useEffect(() => {
@@ -104,7 +150,7 @@ export default function CheckoutPage() {
       <section className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
         <div className="px-4 py-4 flex gap-3 items-start"><div className="w-11 h-11 shrink-0 bg-blue-50 text-blue-600 rounded-xl grid place-items-center"><Building2 size={22}/></div><div className="min-w-0 flex-1"><h2 className="text-base font-extrabold">{lotName}</h2><p className="text-xs text-slate-500 mt-1 flex items-start gap-1"><MapPin size={13} className="shrink-0 mt-0.5"/>{address}</p></div></div>
         <div className="mx-4 border-t border-dashed border-slate-200"/>
-        <div className="px-4 py-3 flex items-center justify-between"><div><span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Vị trí giữ chỗ</span><div className="mt-1 flex items-center gap-2"><b className="text-2xl text-blue-700">{booking.spotId}</b><span className="text-[11px] bg-green-100 text-green-800 rounded-full px-2 py-1 font-bold">Đang giữ</span></div></div><span className="text-sm font-bold text-slate-600">{vehicle?.type === "EV" ? "⚡ EV" : vehicle?.type === "SUV" ? "🚙 SUV" : "🚗 Sedan"}</span></div>
+        <div className="px-4 py-3 flex items-center justify-between"><div><span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Vị trí giữ chỗ</span><div className="mt-1 flex items-center gap-2"><b className="text-2xl text-blue-700">{booking.spotId}</b><span className="text-[11px] bg-green-100 text-green-800 rounded-full px-2 py-1 font-bold">Đang giữ</span></div></div><span className="text-sm font-bold text-slate-600">{vehicle?.type === "EV" ? "EV" : vehicle?.type === "SUV" ? "SUV" : "Sedan"}</span></div>
         <div className="mx-4 mb-4 bg-slate-50 border border-slate-100 rounded-2xl p-3 flex items-center gap-3"><CarFront size={20} className="text-blue-600"/><div className="flex-1 min-w-0"><p className="font-extrabold text-sm">{vehicle?.plate || "Chưa rõ biển số"}</p><p className="text-[11px] text-slate-500">{vehicle?.name || "Xe của bạn"}</p></div><span className="text-[10px] bg-blue-100 rounded-md text-blue-700 font-bold px-2 py-1">{vehicle?.type || "Xe"}</span></div>
       </section>
       <section className="bg-white p-4 rounded-3xl border border-slate-100 shadow-sm space-y-3">
@@ -182,6 +228,58 @@ export default function CheckoutPage() {
         ))}
       </section>
       <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-extrabold text-sm flex items-center gap-1.5">
+            <Tag size={15} className="text-blue-600" /> Mã ưu đãi
+          </h3>
+          <button
+            type="button"
+            onClick={() => router.push(`/booking/vouchers?method=${method}`)}
+            className="text-xs font-bold text-blue-600 hover:underline"
+          >
+            Xem tất cả
+          </button>
+        </div>
+        {appliedVoucher ? (
+          <div className="flex items-center justify-between gap-2 rounded-2xl bg-emerald-50 border border-emerald-200 px-3 py-2.5">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-xs font-extrabold text-emerald-800">{appliedVoucher.code}</span>
+                <span className="text-[10px] font-bold bg-emerald-600 text-white px-1.5 py-0.5 rounded-md">
+                  {appliedVoucher.discount}
+                </span>
+              </div>
+              <p className="text-[11px] text-emerald-700 truncate mt-0.5">{appliedVoucher.title}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => clearVoucher()}
+              aria-label="Bỏ mã ưu đãi"
+              className="w-7 h-7 rounded-full bg-white text-slate-500 hover:text-rose-600 grid place-items-center shrink-0 border border-emerald-200"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ) : (
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={promoInput}
+              onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+              placeholder="Nhập mã (VD: CUOITUAN20)"
+              className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold uppercase outline-none focus:border-blue-500 focus:bg-white"
+            />
+            <button
+              type="button"
+              onClick={handleApplyPromo}
+              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shrink-0"
+            >
+              Áp dụng
+            </button>
+          </div>
+        )}
+      </section>
+      <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 space-y-3">
         <h3 className="font-extrabold text-sm">Chi tiết giá tạm tính</h3>
         <div className="text-xs text-slate-600 flex justify-between items-center">
           <span>{feeDetails.isCrossTier ? "Đơn giá bình quân" : `Đơn giá (${feeDetails.summaryLabel})`}</span>
@@ -193,9 +291,15 @@ export default function CheckoutPage() {
           <span>Thời lượng dự kiến</span>
           <strong>{hours} giờ</strong>
         </div>
+        {appliedVoucher && (
+          <div className="text-xs text-emerald-700 flex justify-between items-center font-semibold">
+            <span>Ưu đãi ({appliedVoucher.code})</span>
+            <strong>{discountAmount > 0 ? `-${money(discountAmount)}` : appliedVoucher.discount}</strong>
+          </div>
+        )}
         <div className="border-t border-dashed border-slate-200 pt-3 flex justify-between items-center text-sm">
-          <span>{feeDetails.isCrossTier ? `Tổng phí dự kiến (${hours} giờ · lũy tiến)` : `Tổng phí dự kiến (${hours} giờ x ${money(feeDetails.averageRate)})`}</span>
-          <strong className="text-base font-black text-blue-700">{money(feeDetails.totalFee)}</strong>
+          <span>{appliedVoucher && discountAmount > 0 ? "Tổng phí sau ưu đãi" : feeDetails.isCrossTier ? `Tổng phí dự kiến (${hours} giờ · lũy tiến)` : `Tổng phí dự kiến (${hours} giờ x ${money(feeDetails.averageRate)})`}</span>
+          <strong className="text-base font-black text-blue-700">{money(finalEstimatedFee)}</strong>
         </div>
         <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 flex justify-between items-center">
           <div>
@@ -207,9 +311,9 @@ export default function CheckoutPage() {
         <p className="text-[11px] text-slate-500 flex items-start gap-1">
           <Info size={14} className="shrink-0 mt-0.5"/>
           <span>
-            {feeDetails.totalFee <= DEPOSIT
-              ? `Phí còn lại cần trả: 0đ (Tiền cọc ${money(DEPOSIT)} đã đủ cho ${hours} giờ đỗ, bãi xe sẽ hoàn lại ${money(DEPOSIT - feeDetails.totalFee)} khi bạn trả xe).`
-              : `Phí thanh toán thêm khi xuất bãi: ${money(feeDetails.totalFee - DEPOSIT)} (đã trừ cọc ${money(DEPOSIT)}).`}
+            {finalEstimatedFee <= DEPOSIT
+              ? `Phí còn lại cần trả: 0đ (Tiền cọc ${money(DEPOSIT)} đã đủ cho ${hours} giờ đỗ, bãi xe sẽ hoàn lại ${money(DEPOSIT - finalEstimatedFee)} khi bạn trả xe).`
+              : `Phí thanh toán thêm khi xuất bãi: ${money(finalEstimatedFee - DEPOSIT)} (đã trừ cọc ${money(DEPOSIT)}).`}
           </span>
         </p>
       </section>

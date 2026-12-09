@@ -109,6 +109,9 @@ type StoreState = {
   isDemo: boolean;
   setDemo: (val: boolean) => void;
   lastPaymentMethod: "vnpay" | "bank" | "momo" | "card" | "wallet" | null;
+  appliedVoucherCode: string | null;
+  applyVoucher: (code: string) => void;
+  clearVoucher: () => void;
   payDeposit: (method: "vnpay" | "bank" | "momo" | "card" | "wallet") => void;
   cancelBooking: () => void;
   releaseSpot: () => void;
@@ -137,6 +140,9 @@ export const useStore = create<StoreState>()(
       toasts: [],
       isDemo: false,
       lastPaymentMethod: null,
+      appliedVoucherCode: null,
+      applyVoucher: (code: string) => set({ appliedVoucherCode: code.trim().toUpperCase() || null }),
+      clearVoucher: () => set({ appliedVoucherCode: null }),
       settings: { theme: "light", notifications: true },
       linkedWallet: false,
       userPaymentAccounts: {},
@@ -510,6 +516,7 @@ export const useStore = create<StoreState>()(
             history: [],
             // Đăng xuất: dọn sạch dữ liệu thanh toán để bảo mật cho từng tài khoản
             savedPaymentAccounts: [],
+            appliedVoucherCode: null,
             aiMessages: histories["guest"] || [],
           };
         });
@@ -549,6 +556,7 @@ export const useStore = create<StoreState>()(
         if (!activeBooking) return;
         set({
           lastPaymentMethod: method,
+          appliedVoucherCode: null,
           activeBooking: {
             ...activeBooking,
             status: "paid",
@@ -627,8 +635,12 @@ export const useStore = create<StoreState>()(
       },
 
       addToast: (message, type = "info") => {
+        const existing = get().toasts;
+        if (existing.some((t) => t.message === message && t.type === type)) {
+          return;
+        }
         const id = Math.random().toString();
-        set((state) => ({ toasts: [...state.toasts, { id, message, type }] }));
+        set({ toasts: [{ id, message, type }] });
         setTimeout(() => get().removeToast(id), 3000);
       },
 
