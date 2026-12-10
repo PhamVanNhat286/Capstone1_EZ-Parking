@@ -204,29 +204,7 @@ export default function PolicyPage() {
               </div>
               <span className="text-[11px] font-bold text-primary px-2.5 py-1 bg-blue-50 rounded-lg">Gọi ngay</span>
             </a>
-
-            <div className="flex items-center space-x-2.5 p-3 bg-white rounded-xl border border-slate-200/80 shadow-2xs">
-              <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
-                <Mail size={16} />
-              </div>
-              <div>
-                <div className="text-[10px] text-slate-400 font-medium">Hỗ trợ qua thư điện tử</div>
-                <div className="text-xs font-bold text-slate-700">hotro@ezspace.vn</div>
-              </div>
-            </div>
           </div>
-        </div>
-
-        {/* Nút hoàn tất quay lại */}
-        <div className="pt-2">
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="w-full py-3 bg-primary text-white font-bold rounded-2xl shadow-md shadow-primary/20 hover:bg-primary-dark active:scale-95 transition text-xs flex items-center justify-center space-x-1.5 cursor-pointer"
-          >
-            <CheckCircle2 size={16} />
-            <span>Tôi đã hiểu & Quay lại</span>
-          </button>
         </div>
       </main>
     </div>

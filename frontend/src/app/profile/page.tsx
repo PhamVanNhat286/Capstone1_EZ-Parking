@@ -1156,15 +1156,6 @@ export default function ProfilePage() {
               <span>Đăng xuất</span>
             </button>
 
-            <div className="text-center">
-              <button
-                onClick={() => showToast("Chức năng bảo vệ dữ liệu: Vui lòng liên hệ quản trị viên")}
-                className="text-[11px] text-slate-400 hover:text-red-500 underline font-medium"
-              >
-                Yêu cầu xóa tài khoản & dữ liệu xe
-              </button>
-            </div>
-
             {/* Logo P & Slogan chân trang */}
             <div className="pt-1 text-center flex flex-col items-center justify-center space-y-1">
               <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-primary to-blue-400 text-white font-black text-xs flex items-center justify-center shadow-sm">
@@ -1234,7 +1225,7 @@ export default function ProfilePage() {
                   value={phoneInput}
                   onChange={(e) => setPhoneInput(e.target.value)}
                   required
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 focus:border-primary focus:ring-2 focus:ring-blue-100 outline-none font-semibold text-slate-800 font-mono"
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-200 focus:border-primary focus:ring-2 focus:ring-blue-100 outline-none font-semibold text-slate-800"
                 />
               </div>
               <button
@@ -1245,6 +1236,15 @@ export default function ProfilePage() {
                 {isSavingProfile ? "Đang lưu..." : "Lưu thay đổi"}
               </button>
             </form>
+            <div className="mt-4 pt-3 border-t border-slate-100 text-center">
+              <button
+                type="button"
+                onClick={() => addToast("Vui lòng liên hệ quản trị viên", "info")}
+                className="text-[11px] text-slate-400 hover:text-red-500 underline font-medium"
+              >
+                Yêu cầu xóa tài khoản & dữ liệu xe
+              </button>
+            </div>
           </div>
         </div>
       )}
