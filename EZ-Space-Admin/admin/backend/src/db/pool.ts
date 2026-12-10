@@ -21,17 +21,31 @@ export function err(message: string, status = 400): never {
   throw new HttpError(message, status);
 }
 
-export const pool = new Pool({
-  host: cfg.DB_HOST || 'localhost',
-  port: Number(cfg.DB_PORT || 5432),
-  database: cfg.DB_NAME || 'ez_space',
-  user: cfg.DB_USER || 'postgres',
-  password: cfg.DB_PASSWORD || 'postgres',
-  connectionTimeoutMillis: 3500,
-  max: 7,
-  idleTimeoutMillis: 20000,
-  options: '-c timezone=Asia/Ho_Chi_Minh'
-});
+const databaseUrl = process.env.DATABASE_URL || cfg.DATABASE_URL;
+
+export const pool = new Pool(
+  databaseUrl
+    ? {
+        connectionString: databaseUrl,
+        ssl: { rejectUnauthorized: false },
+        connectionTimeoutMillis: 10000,
+        max: 7,
+        idleTimeoutMillis: 20000,
+        options: '-c timezone=Asia/Ho_Chi_Minh'
+      }
+    : {
+        host: cfg.DB_HOST || 'localhost',
+        port: Number(cfg.DB_PORT || 5432),
+        database: cfg.DB_NAME || 'ez_space',
+        user: cfg.DB_USER || 'postgres',
+        password: cfg.DB_PASSWORD || 'postgres',
+        ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+        connectionTimeoutMillis: 3500,
+        max: 7,
+        idleTimeoutMillis: 20000,
+        options: '-c timezone=Asia/Ho_Chi_Minh'
+      }
+);
 
 export async function q<T extends Record<string, unknown> = Record<string, unknown>>(
   sql: string,
