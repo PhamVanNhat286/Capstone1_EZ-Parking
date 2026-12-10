@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { clearAuthCookies, setAuthCookies } from "@/lib/authCookies";
 
 export type Vehicle = {
   id: string;
@@ -10,7 +11,7 @@ export type Vehicle = {
   evBodyType?: "Sedan" | "SUV"; // Dáng xe của xe điện (Sedan hoặc SUV)
 };
 
-export type BookingStatus = "holding" | "paid" | "entered" | "completed" | "forfeited" | "cancelled";
+export type BookingStatus = "holding" | "paid" | "entered" | "completed" | "forfeited" | "cancelled" | "refunded";
 
 export type Booking = {
   id: string;
@@ -26,7 +27,7 @@ export type Booking = {
   arrivalExpiresAt?: number; // timestamp
   enteredAt?: number; // timestamp
   exitedAt?: number; // timestamp
-  paymentMethod?: "vnpay" | "momo" | "card";
+  paymentMethod?: "vnpay" | "bank" | "momo" | "card" | "wallet";
   createdAt: number;
 };
 
@@ -60,7 +61,10 @@ export const getUserChatKey = (user?: { email?: string; phone?: string } | null)
 };
 
 type StoreState = {
-  user: { id?: string | number; name: string; phone: string; email?: string; token?: string; role?: string; avatar?: string; isLoggedIn: boolean } | null;
+  user: { id?: string | number; name: string; phone: string; email?: string; token?: string; role?: string; avatar?: string; wallet_balance?: number; isLoggedIn: boolean } | null;
+  walletBalance: number;
+  setWalletBalance: (balance: number) => void;
+  updateWalletBalance: (delta: number) => void;
   vehicles: Vehicle[];
   setVehicles: (vehicles: Vehicle[]) => void;
   activeBooking: Booking | null;
@@ -90,6 +94,7 @@ type StoreState = {
 
   userPaymentAccounts?: Record<string, SavedPaymentAccount[]>;
   savedPaymentAccounts: SavedPaymentAccount[];
+  setSavedPaymentAccounts: (accounts: SavedPaymentAccount[]) => void;
   addSavedPaymentAccount: (account: SavedPaymentAccount) => void;
   updateSavedPaymentAccount: (id: string, updates: Partial<SavedPaymentAccount>) => void;
   deleteSavedPaymentAccount: (id: string) => void;
@@ -103,8 +108,11 @@ type StoreState = {
   setBookingHours: (hours: number, startTime?: string, endTime?: string) => void;
   isDemo: boolean;
   setDemo: (val: boolean) => void;
-  lastPaymentMethod: "vnpay" | "momo" | "card" | null;
-  payDeposit: (method: "vnpay" | "momo" | "card") => void;
+  lastPaymentMethod: "vnpay" | "bank" | "momo" | "card" | "wallet" | null;
+  appliedVoucherCode: string | null;
+  applyVoucher: (code: string) => void;
+  clearVoucher: () => void;
+  payDeposit: (method: "vnpay" | "bank" | "momo" | "card" | "wallet") => void;
   cancelBooking: () => void;
   releaseSpot: () => void;
   completeBooking: () => void;
@@ -123,22 +131,71 @@ export const useStore = create<StoreState>()(
   persist(
     (set, get) => ({
       user: null,
+      walletBalance: 0,
+      setWalletBalance: (balance: number) => set({ walletBalance: balance }),
+      updateWalletBalance: (delta: number) => set((s) => ({ walletBalance: Math.max(0, (s.walletBalance || 0) + delta) })),
       vehicles: [],
       activeBooking: null,
       history: [],
       toasts: [],
       isDemo: false,
       lastPaymentMethod: null,
+      appliedVoucherCode: null,
+      applyVoucher: (code: string) => set({ appliedVoucherCode: code.trim().toUpperCase() || null }),
+      clearVoucher: () => set({ appliedVoucherCode: null }),
       settings: { theme: "light", notifications: true },
       linkedWallet: false,
       userPaymentAccounts: {},
       savedPaymentAccounts: [],
+
+      setSavedPaymentAccounts: (accounts) =>
+        set((state) => {
+          const key = getUserChatKey(state.user);
+          const allMap = state.userPaymentAccounts || {};
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem(`ez_payments_${key}`, JSON.stringify(accounts));
+            } catch {}
+          }
+          return {
+            savedPaymentAccounts: accounts,
+            userPaymentAccounts: {
+              ...allMap,
+              [key]: accounts,
+            },
+          };
+        }),
 
       addSavedPaymentAccount: (account) =>
         set((state) => {
           const key = getUserChatKey(state.user);
           const allMap = state.userPaymentAccounts || {};
           const currentList = allMap[key] || state.savedPaymentAccounts || [];
+
+          // RÀNG BUỘC NGHIỆP VỤ: Không được trùng cặp (ngân hàng + STK) trên toàn hệ thống
+          const cleanBank = (account.bankName || "").trim().toLowerCase();
+          const cleanNumber = account.accountNumber.trim().replace(/\s+/g, "").toLowerCase();
+
+          for (const [userKey, list] of Object.entries(allMap)) {
+            const dup = (list || []).find(
+              (a) =>
+                (a.bankName || "").trim().toLowerCase() === cleanBank &&
+                a.accountNumber.trim().replace(/\s+/g, "").toLowerCase() === cleanNumber
+            );
+            if (dup) {
+              if (userKey !== key) {
+                state.addToast(
+                  `Tài khoản ngân hàng ${account.bankName} (STK: ${account.accountNumber}) đã được liên kết với một tài khoản khác trong hệ thống.`,
+                  "error"
+                );
+                return state;
+              } else {
+                state.addToast(`Bạn đã liên kết tài khoản ngân hàng này rồi.`, "error");
+                return state;
+              }
+            }
+          }
+
           const isFirst = currentList.length === 0;
           const newAccount = { ...account, isDefault: account.isDefault ?? isFirst };
           const list = newAccount.isDefault
@@ -158,7 +215,7 @@ export const useStore = create<StoreState>()(
               ...allMap,
               [key]: updated,
             },
-            lastPaymentMethod: newAccount.type === "banking" ? "card" : (newAccount.type as any),
+            lastPaymentMethod: newAccount.type === "banking" ? "bank" : (newAccount.type as any),
           };
         }),
 
@@ -167,6 +224,34 @@ export const useStore = create<StoreState>()(
           const key = getUserChatKey(state.user);
           const allMap = state.userPaymentAccounts || {};
           const currentList = allMap[key] || state.savedPaymentAccounts || [];
+
+          // Kiểm tra trùng nếu sửa bankName hoặc accountNumber
+          if (updates.bankName && updates.accountNumber) {
+            const cleanBank = updates.bankName.trim().toLowerCase();
+            const cleanNumber = updates.accountNumber.trim().replace(/\s+/g, "").toLowerCase();
+
+            for (const [userKey, list] of Object.entries(allMap)) {
+              const dup = (list || []).find(
+                (a) =>
+                  a.id !== id &&
+                  (a.bankName || "").trim().toLowerCase() === cleanBank &&
+                  a.accountNumber.trim().replace(/\s+/g, "").toLowerCase() === cleanNumber
+              );
+              if (dup) {
+                if (userKey !== key) {
+                  state.addToast(
+                    `Tài khoản ngân hàng ${updates.bankName} (STK: ${updates.accountNumber}) đã được liên kết với một tài khoản khác trong hệ thống.`,
+                    "error"
+                  );
+                  return state;
+                } else {
+                  state.addToast(`Bạn đã có tài khoản ngân hàng này rồi.`, "error");
+                  return state;
+                }
+              }
+            }
+          }
+
           const updated = currentList.map((a) => (a.id === id ? { ...a, ...updates } : a));
 
           if (typeof window !== "undefined") {
@@ -232,7 +317,7 @@ export const useStore = create<StoreState>()(
               ...allMap,
               [key]: updated,
             },
-            lastPaymentMethod: found?.type === "banking" ? "card" : ((found?.type as any) || null),
+            lastPaymentMethod: found?.type === "banking" ? "bank" : ((found?.type as any) || null),
           };
         }),
 
@@ -341,20 +426,26 @@ export const useStore = create<StoreState>()(
           };
         }),
       login: (userData) => {
+        const resolvedToken = userData?.token || "ezspace-session";
+        const resolvedRole = userData?.role || "customer";
         const tempUser = {
           id: userData?.id,
           name: userData?.name || "Người dùng",
           phone: userData?.phone || "",
           email: userData?.email || "",
           token: userData?.token,
-          role: userData?.role || "customer",
+          role: resolvedRole,
           isLoggedIn: true,
         };
         const key = getUserChatKey(tempUser);
         let cachedAvatar = "";
         let cachedPayments: SavedPaymentAccount[] = [];
         if (typeof window !== "undefined") {
+          setAuthCookies(resolvedToken, resolvedRole);
           try {
+            if (userData?.token) {
+              localStorage.setItem("ezspace_token", userData.token);
+            }
             cachedAvatar = localStorage.getItem(`ez_avatar_${key}`) || "";
             const rawPay = localStorage.getItem(`ez_payments_${key}`);
             if (rawPay) cachedPayments = JSON.parse(rawPay);
@@ -410,10 +501,11 @@ export const useStore = create<StoreState>()(
         }),
       logout: () => {
         if (typeof window !== "undefined") {
-          localStorage.removeItem("ezspace_token");
-          // Xóa cookie cho Edge Middleware
-          document.cookie = "ezspace_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict";
-          document.cookie = "ezspace_role=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict";
+          try {
+            localStorage.removeItem("ezspace_token");
+          } catch {}
+          // Xóa cookie cho Proxy/Middleware
+          clearAuthCookies();
         }
         set((state) => {
           const histories = state.chatHistories || {};
@@ -424,6 +516,7 @@ export const useStore = create<StoreState>()(
             history: [],
             // Đăng xuất: dọn sạch dữ liệu thanh toán để bảo mật cho từng tài khoản
             savedPaymentAccounts: [],
+            appliedVoucherCode: null,
             aiMessages: histories["guest"] || [],
           };
         });
@@ -451,7 +544,7 @@ export const useStore = create<StoreState>()(
         activeBooking: state.activeBooking
           ? {
               ...state.activeBooking,
-              estimatedHours: Math.max(1, Math.min(24, hours)),
+              estimatedHours: Math.max(1, Math.ceil(hours)),
               ...(startTime ? { startTime } : {}),
               ...(endTime ? { endTime } : {}),
             }
@@ -463,11 +556,12 @@ export const useStore = create<StoreState>()(
         if (!activeBooking) return;
         set({
           lastPaymentMethod: method,
+          appliedVoucherCode: null,
           activeBooking: {
             ...activeBooking,
             status: "paid",
             paymentMethod: method,
-            arrivalExpiresAt: Date.now() + 20 * 60 * 1000, // 20 minutes to arrive
+            arrivalExpiresAt: new Date(activeBooking.startTime || Date.now()).getTime() + 20 * 60 * 1000,
           },
         });
       },
@@ -476,11 +570,11 @@ export const useStore = create<StoreState>()(
         const { activeBooking, history } = get();
         if (!activeBooking) return;
         
-        const isRefundable = (Date.now() - activeBooking.createdAt) < 5 * 60 * 1000;
+        const isRefundable = activeBooking.status === "paid" || (Date.now() - activeBooking.createdAt) < 5 * 60 * 1000;
         
         set({
           activeBooking: null,
-          history: [{ ...activeBooking, status: isRefundable ? "cancelled" : "forfeited" }, ...history],
+          history: [{ ...activeBooking, status: isRefundable ? "refunded" : "forfeited" }, ...history],
         });
       },
 
@@ -541,8 +635,12 @@ export const useStore = create<StoreState>()(
       },
 
       addToast: (message, type = "info") => {
+        const existing = get().toasts;
+        if (existing.some((t) => t.message === message && t.type === type)) {
+          return;
+        }
         const id = Math.random().toString();
-        set((state) => ({ toasts: [...state.toasts, { id, message, type }] }));
+        set({ toasts: [{ id, message, type }] });
         setTimeout(() => get().removeToast(id), 3000);
       },
 

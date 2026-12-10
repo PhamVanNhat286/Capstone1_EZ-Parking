@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { lots } from "@/lib/mock/lots";
 import { getFallbackResponse, calculateDistance } from "@/lib/ai/fallback";
+import { getCurrentLotRate } from "@/lib/pricing";
 
 export async function POST(req: Request) {
   try {
@@ -30,6 +31,7 @@ export async function POST(req: Request) {
       if (userLocation && typeof userLocation.latitude === "number" && typeof userLocation.longitude === "number") {
         distanceKm = calculateDistance(userLocation.latitude, userLocation.longitude, l.latitude, l.longitude);
       }
+      const activeRate = getCurrentLotRate(l.id, l.price);
       return {
         id: l.id,
         name: l.name,
@@ -39,7 +41,9 @@ export async function POST(req: Request) {
         longitude: l.longitude,
         distanceKm: distanceKm !== null ? `${distanceKm} km` : "Chưa có GPS",
         distanceValue: distanceKm ?? 9999,
-        pricePerHour: l.price,
+        pricePerHour: activeRate.rate,
+        pricingTierLabel: activeRate.label,
+        basePricePerHour: l.price,
         totalSlots: l.total,
         availableSlots: l.available.total,
         slotsByType: {
@@ -80,9 +84,16 @@ ${JSON.stringify(lotsSummary, null, 2)}
 
 Chính sách & Quy định EZ-Space:
 - Đặt cọc: 50.000 ₫ để giữ chỗ trong 10 phút.
-- Thời hạn đến bãi: Có 20 phút kể từ lúc thanh toán cọc thành công để đến bãi và quét QR vào cổng. Quá 20 phút sẽ tự động hủy và mất cọc.
+- Thời hạn đến bãi: Có thể quét QR từ 20 phút trước đến 20 phút sau giờ vào đã đặt, nếu ô đỗ đã sẵn sàng. Quá hạn chưa check-in sẽ bị hủy lượt đặt và mất cọc.
 - Hoàn cọc: Hoàn 100% tiền cọc nếu người dùng chủ động hủy giữ chỗ trong vòng 5 phút đầu tiên.
 - Loại xe hỗ trợ: Sedan, SUV, Xe điện (EV - có trụ sạc).
+
+QUY TẮC ĐỒNG BỘ TUYỆT ĐỐI GIỮA TEXT VÀ CARDS:
+- Bãi xe được nhắc tên, địa chỉ, khoảng cách và giá tiền trong "text" BẮT BUỘC phải khớp 100% với "lotId" trong mảng "cards", dùng đúng "pricePerHour" theo khung giờ hiện tại trong dữ liệu!
+- Nếu trong "text" nói về "Bãi Cầu Rồng" -> "lotId" BẮT BUỘC là 'cau-rong'.
+- Nếu trong "text" nói về "Bãi Hải Châu A" -> "lotId" BẮT BUỘC là 'hai-chau-a'.
+- Nếu trong "text" nói về "Sân bay Đà Nẵng T1" -> "lotId" BẮT BUỘC là 'san-bay-t1'.
+- TUYỆT ĐỐI KHÔNG ĐƯỢC: Nói một bãi trong "text" mà lại trả về card của bãi khác.
 
 YÊU CẦU ĐỊNH DẠNG TRẢ VỀ:
 - CHỈ GỢI Ý ĐÚNG 1 BÃI XE PHÙ HỢP NHẤT. Tuyệt đối KHÔNG trả về nhiều bãi trùng lặp.
@@ -140,16 +151,30 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
       const finalCards: any[] = [];
       const seen = new Set<string>();
 
+      // Phân tích text trả về để xác định bãi xe được AI nhắc đến trực tiếp
+      const lowerText = (parsed.text || "").toLowerCase();
+      let textMentionedLotId: string | null = null;
+      if (lowerText.includes("cầu rồng") || lowerText.includes("cau rong") || lowerText.includes("trần hưng đạo")) {
+        textMentionedLotId = "cau-rong";
+      } else if (lowerText.includes("hải châu") || lowerText.includes("hai chau") || lowerText.includes("lê duẩn")) {
+        textMentionedLotId = "hai-chau-a";
+      } else if (lowerText.includes("sân bay") || lowerText.includes("san bay") || lowerText.includes("ga t1")) {
+        textMentionedLotId = "san-bay-t1";
+      }
+
       for (const card of rawCards) {
         let lotId = card.lotId;
-        if (!validLotIds.includes(lotId)) {
+        // Đảm bảo card trùng khớp 100% với bãi xe được nhắc trong câu trả lời (text)
+        if (textMentionedLotId) {
+          lotId = textMentionedLotId;
+        } else if (!validLotIds.includes(lotId)) {
           const match = lots.find(
             (l) =>
               l.id === lotId ||
               l.name.toLowerCase().includes(String(lotId || "").toLowerCase()) ||
               String(card.reason || "").toLowerCase().includes(l.name.toLowerCase())
           );
-          lotId = match ? match.id : "cau-rong";
+          lotId = match ? match.id : (userLocation && lotsSummary[0] ? lotsSummary[0].id : "hai-chau-a");
         }
         if (!seen.has(lotId)) {
           seen.add(lotId);
@@ -157,6 +182,16 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
         }
         // ONLY 1 best lot card as requested
         if (finalCards.length >= 1) break;
+      }
+
+      // Nếu text có nhắc tới 1 bãi xe cụ thể mà cards lại chưa có card nào, tự động bổ sung card cho đúng bãi đó
+      if (textMentionedLotId && finalCards.length === 0) {
+        const found = lots.find((l) => l.id === textMentionedLotId);
+        finalCards.push({
+          lotId: textMentionedLotId,
+          reason: found ? `${found.name} phù hợp nhất với vị trí và yêu cầu của bạn.` : "Bãi đỗ phù hợp nhất với bạn.",
+          tab: "Tất cả",
+        });
       }
 
       return NextResponse.json({

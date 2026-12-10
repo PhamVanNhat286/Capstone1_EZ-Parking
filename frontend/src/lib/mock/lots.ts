@@ -65,7 +65,7 @@ export const lots: Lot[] = [
     available: { total: 16, sedan: 10, suv: 4, ev: 2 },
     holding: 1,
     occupied: 3,
-    price: 12000,
+    price: 15000,
     labels: ["Có EV", "Ngoài trời", "24/7"],
     gradient: "from-emerald-500 to-teal-400",
     image: "https://images.unsplash.com/photo-1545179605-1296651e9d43?w=800&q=80",
