@@ -71,3 +71,26 @@ export const lots: Lot[] = [
     image: "https://images.unsplash.com/photo-1545179605-1296651e9d43?w=800&q=80",
   },
 ];
+
+const LOT_ID_TO_MOCK_SLUG: Record<string, string> = {
+  "1": "hai-chau-a",
+  "2": "cau-rong",
+  "3": "san-bay-t1",
+  "hai-chau-a": "hai-chau-a",
+  "cau-rong": "cau-rong",
+  "san-bay-t1": "san-bay-t1",
+};
+
+/**
+ * Tra cứu bãi xe dự phòng (fallback) hỗ trợ cả ID số từ PostgreSQL ("1", "2", "3")
+ * và slug cũ ("hai-chau-a", "cau-rong", "san-bay-t1").
+ */
+export function findFallbackLot(lotId?: string | number | null): Lot {
+  const key = String(lotId ?? "").trim().toLowerCase();
+  if (key) {
+    const slug = LOT_ID_TO_MOCK_SLUG[key] || key;
+    const found = lots.find((l) => l.id === slug || l.id === key);
+    if (found) return found;
+  }
+  return lots[0];
+}
