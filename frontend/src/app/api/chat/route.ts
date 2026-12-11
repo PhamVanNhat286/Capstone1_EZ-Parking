@@ -101,6 +101,7 @@ export async function POST(req: Request) {
 
     // Lấy dữ liệu bãi xe và số chỗ trống thời gian thực từ Backend PostgreSQL (/api/lots)
     const liveLots = await getLotsApi();
+    const dataSource = liveLots.length > 0 ? "database" : "mock";
     if (liveLots.length > 0) {
       activeLots = liveLots;
     }
@@ -113,6 +114,7 @@ export async function POST(req: Request) {
       return NextResponse.json({
         ...fallback,
         isFallback: true,
+        dataSource,
       });
     }
 
@@ -206,7 +208,7 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
 `;
 
     const ai = new GoogleGenAI({ apiKey });
-    const primaryModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+    const primaryModel = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite";
 
     let responseText = "";
 
@@ -222,7 +224,7 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
       responseText = response.text || "";
     } catch (modelErr: any) {
       console.warn(`Error with primary model ${primaryModel}, trying fallback model:`, modelErr?.message);
-      const backupModel = primaryModel === "gemini-3.5-flash-lite" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite";
+      const backupModel = primaryModel === "gemini-2.5-flash-lite" ? "gemini-2.5-flash" : "gemini-2.5-flash-lite";
       const fallbackResponse = await ai.models.generateContent({
         model: backupModel,
         contents: message,
@@ -276,6 +278,7 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
         cards: finalCards,
         chips: parsed.chips || [],
         isFallback: false,
+        dataSource,
       });
     } catch {
       return NextResponse.json({
@@ -283,6 +286,7 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
         cards: [],
         chips: [],
         isFallback: false,
+        dataSource,
       });
     }
   } catch (error: any) {
@@ -291,6 +295,7 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
     return NextResponse.json({
       ...fallback,
       isFallback: true,
+      dataSource: activeLots !== mockLots ? "database" : "mock",
       error: error?.message || "Đã dùng phản hồi dự phòng.",
     });
   }
