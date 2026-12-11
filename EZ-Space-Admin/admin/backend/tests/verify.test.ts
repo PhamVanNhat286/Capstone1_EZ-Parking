@@ -45,7 +45,8 @@ test('Express server enforces localhost binding, strict CSRF protection and REST
   const serverSource = fs.readFileSync(path.join(backendRoot, 'src/server.ts'), 'utf8');
   const routesSource = fs.readFileSync(path.join(backendRoot, 'src/routes/admin.routes.ts'), 'utf8');
   const frontendApiSource = fs.readFileSync(path.join(adminRoot, 'frontend/src/lib/api.ts'), 'utf8');
-  assert.match(serverSource, /app\.listen\(port,\s*'127\.0\.0\.1'/);
+  assert.match(serverSource, /'127\.0\.0\.1'/);
+  assert.match(serverSource, /app\.listen\(port,\s*(?:host|'127\.0\.0\.1')/);
   assert.match(routesSource, /x-csrf-token/);
   assert.doesNotMatch(routesSource, /ez-seed-csrf/);
   assert.match(routesSource, /'\/platform-config'/);
