@@ -31,6 +31,7 @@ export default function BankPaymentPage() {
   const router = useRouter();
   const booking = useStore((state) => state.activeBooking);
   const vehicles = useStore((state) => state.vehicles);
+  const user = useStore((state) => state.user);
 
   const [attemptId, setAttemptId] = useState('');
   const [payment, setPayment] = useState<BankPayment | null>(null);
@@ -127,12 +128,19 @@ export default function BankPaymentPage() {
       setError('Chỗ giữ đã hết hạn. Vui lòng quay lại đặt chỗ mới.');
       return;
     }
+    if (!user?.token) {
+      setError('Vui lòng đăng nhập để thanh toán.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
       const res = await fetch(API_BASE_URL + '/payment/create-bank', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${user.token}`,
+        },
         body: JSON.stringify({ bookingId: booking.id, holdExpiresAt: booking.holdExpiresAt }),
       });
       const data = await res.json();
