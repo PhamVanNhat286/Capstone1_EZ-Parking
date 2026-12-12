@@ -7,8 +7,8 @@ export function entryOpensAt(startTime: Date): Date {
   return new Date(startTime.getTime() - EARLY_ARRIVAL_MINUTES * 60_000);
 }
 
-export function arrivalDeadline(startTime: Date): Date {
-  return new Date(startTime.getTime() + LATE_ARRIVAL_MINUTES * 60_000);
+export function arrivalDeadline(startTime: Date, lateMinutes: number = LATE_ARRIVAL_MINUTES): Date {
+  return new Date(startTime.getTime() + lateMinutes * 60_000);
 }
 
 export function parkingCharge(startTime: Date, endTime: Date, checkOutTime: Date, hourlyRate: number) {

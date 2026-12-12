@@ -4,6 +4,7 @@ import BottomNav from "../components/layout/BottomNav";
 import ToastContainer from "../components/ui/Toast";
 import AuthGuard from "../components/layout/AuthGuard";
 import BookingReminders from "../components/BookingReminders";
+import MaintenanceBanner from "../components/MaintenanceBanner";
 
 export const metadata: Metadata = {
   title: "EZ-Space Smart Parking",
@@ -25,6 +26,7 @@ export default function RootLayout({
         <BookingReminders />
         <AuthGuard>
           <main className="w-full max-w-[430px] h-[100dvh] flex flex-col bg-white shadow-xl overflow-hidden relative">
+            <MaintenanceBanner />
             <div className="flex-1 min-h-0 overflow-y-auto">
               {children}
             </div>

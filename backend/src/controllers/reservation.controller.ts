@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { pool, query } from "../config/db";
 import { AuthRequest } from "../middlewares/auth.middleware";
 import { arrivalDeadline } from "../config/booking-policy";
+import { loadPlatformConfig } from "../config/platform-config";
 import { parkingHourlyRate } from "../config/parking-pricing";
 import { creditDemoRefund } from "../payment/demo-refund";
 
@@ -25,6 +26,15 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
     res.status(401).json({ success: false, message: "Vui lòng đăng nhập để đặt chỗ." });
     return;
   }
+  const platformConfig = await loadPlatformConfig();
+  if (platformConfig.maintenance_mode) {
+    res.status(503).json({
+      success: false,
+      code: "MAINTENANCE_MODE",
+      message: "Hệ thống đang bảo trì, tạm ngưng nhận lượt đặt chỗ mới. Vui lòng quay lại sau.",
+    });
+    return;
+  }
   const client = await pool.connect();
   try {
     const {
@@ -34,7 +44,7 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
       estimated_hours = 2,
       start_time,
       expected_end_time,
-      hold_duration_minutes = 10, // Mặc định giữ 10 phút (có thể truyền nhỏ hơn để demo)
+      hold_duration_minutes,
     } = req.body;
 
     const lotId = resolveLotId(parking_lot_id);
@@ -160,10 +170,17 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
     );
     const baseRate = Number(priceRes.rows[0]?.hourly_rate || 20000);
     const hourlyRate = parkingHourlyRate(lotId, sTime, baseRate);
-    const depositAmount = 50000; // Tiền đặt cọc chuẩn 50.000đ
+    const depositAmount = platformConfig.deposit_amount;
 
-    // Tính thời gian hết hạn giữ chỗ (hold_expires_at)
-    const holdSeconds = Math.max(10, Math.round(Number(hold_duration_minutes) * 60));
+    // Tính thời gian hết hạn giữ chỗ (hold_expires_at) theo cấu hình nền tảng
+    const resolvedHoldMinutes =
+      hold_duration_minutes !== undefined && hold_duration_minutes !== null
+        ? Number(hold_duration_minutes)
+        : platformConfig.hold_timeout_minutes;
+    const holdSeconds = Math.max(
+      10,
+      Math.round((Number.isFinite(resolvedHoldMinutes) ? resolvedHoldMinutes : platformConfig.hold_timeout_minutes) * 60)
+    );
     const holdExpiresAt = new Date(Date.now() + holdSeconds * 1000);
 
     // Tạo bản ghi đặt chỗ trong bảng reservations
@@ -214,6 +231,8 @@ export const holdSpot = async (req: AuthRequest, res: Response): Promise<void> =
         deposit_amount: Number(insertRes.rows[0].deposit_amount),
         hourly_rate: hourlyRate,
         estimated_hours: billableHours,
+        hold_timeout_minutes: platformConfig.hold_timeout_minutes,
+        arrival_timeout_minutes: platformConfig.arrival_timeout_minutes,
         start_time: insertRes.rows[0].start_time,
         expected_end_time: insertRes.rows[0].expected_end_time,
       },
@@ -283,7 +302,8 @@ export const cancelReservation = async (req: AuthRequest, res: Response): Promis
 
     const now = new Date();
     const startTime = new Date(reservation.start_time);
-    const depositAmount = Number(reservation.deposit_amount || 50000);
+    const platformConfig = await loadPlatformConfig();
+    const depositAmount = Number(reservation.deposit_amount || platformConfig.deposit_amount);
 
     // TRƯỜNG HỢP 1: Đang giữ chỗ (chưa trả cọc)
     if (reservation.status === "holding") {
@@ -433,7 +453,8 @@ export const payDeposit = async (req: AuthRequest, res: Response): Promise<void>
       return;
     }
 
-    const depositAmount = Number(reservation.deposit_amount || 50000);
+    const platformConfig = await loadPlatformConfig();
+    const depositAmount = Number(reservation.deposit_amount || platformConfig.deposit_amount);
 
     // Nếu thanh toán bằng Ví EZ-Space
     if (provider === "wallet") {
@@ -460,8 +481,8 @@ export const payDeposit = async (req: AuthRequest, res: Response): Promise<void>
       );
     }
 
-    const standardDeadline = arrivalDeadline(new Date(reservation.start_time));
-    const arrivalExpiresAt = new Date(Math.max(standardDeadline.getTime(), Date.now() + 20 * 60_000));
+    const standardDeadline = arrivalDeadline(new Date(reservation.start_time), platformConfig.arrival_timeout_minutes);
+    const arrivalExpiresAt = new Date(Math.max(standardDeadline.getTime(), Date.now() + platformConfig.arrival_timeout_minutes * 60_000));
 
     // Cập nhật reservation sang trạng thái 'paid'
     await client.query(`

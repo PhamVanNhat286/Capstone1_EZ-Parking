@@ -8,7 +8,7 @@ import {
   ChevronLeft, ChevronRight, Clock3, Heart, Map as MapIcon, MapPin,
   RefreshCw, Search, Sparkles, X, Zap,
 } from "lucide-react";
-import { getLotByIdApi, getLotSlotsApi, getVehiclesApi, holdSpotApi } from "@/lib/api";
+import { DEFAULT_PLATFORM_CONFIG, getLotByIdApi, getLotSlotsApi, getPlatformConfigApi, getVehiclesApi, holdSpotApi, type PlatformConfig } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
 import { type SpotView } from "@/lib/mock/spots";
 import { clsx } from "clsx";
@@ -28,7 +28,6 @@ import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 
 const money = (n: number) => Math.round(n).toLocaleString("vi-VN") + "đ";
-const DEPOSIT = 50000;
 
 function normalizeSlot(s: any): SpotView {
   const type: Kind = s.type === "ev" || s.type === "suv" ? s.type : "sedan";
@@ -118,6 +117,7 @@ export default function ParkingMapPage() {
   const [startTime, setStartTime] = useState<string>(getInitialStartTime);
   const [endTime, setEndTime] = useState<string>(() => new Date(new Date(startTime).getTime() + 120 * 60_000).toISOString());
   const [submitting, setSubmitting] = useState(false);
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showLotSchedule, setShowLotSchedule] = useState(false);
   const [scheduleSpotId, setScheduleSpotId] = useState<string | null>(null);
@@ -205,7 +205,8 @@ export default function ParkingMapPage() {
   const refresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [apiSpots, apiLot] = await Promise.all([getLotSlotsApi(lotId, user?.token), getLotByIdApi(lotId)]);
+      const [apiSpots, apiLot, cfg] = await Promise.all([getLotSlotsApi(lotId, user?.token), getLotByIdApi(lotId), getPlatformConfigApi()]);
+      setPlatformConfig(cfg);
       if (apiSpots !== null && apiSpots.length > 0) {
         setSpots(apiSpots.map(normalizeSlot));
         setLoadError(null);
@@ -466,7 +467,8 @@ export default function ParkingMapPage() {
         String(holdRes.data?.start_time || startTime),
         String(holdRes.data?.expected_end_time || endTime),
         serverReservationId,
-        serverHoldExpiresAt
+        serverHoldExpiresAt,
+        Number(holdRes.data?.deposit_amount || platformConfig.deposit_amount)
       );
 
       // Xóa sạch thông báo và chuyển thẳng sang màn thanh toán cọc
@@ -516,6 +518,9 @@ export default function ParkingMapPage() {
         {/đăng nhập|token|phiên|xác thực/i.test(vehicleSyncError)
           ? <Link href={`/login?from=${encodeURIComponent(`/lots/${lotId}`)}`} className="shrink-0 font-bold underline">Đăng nhập</Link>
           : <button type="button" onClick={() => setVehicleReloadKey((key) => key + 1)} className="shrink-0 font-bold underline">Thử lại</button>}
+      </div>}
+      {platformConfig.maintenance_mode && <div role="alert" className="mt-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+        Hệ thống đang bảo trì, tạm ngưng nhận lượt đặt chỗ mới.
       </div>}
     </header>
 
@@ -739,7 +744,7 @@ export default function ParkingMapPage() {
                 </div>
                 <div className="text-right">
                   <p className="text-xl text-blue-600 font-black">{durationInfo ? money(feeDetails.totalFee) : "—"}</p>
-                  <p className="text-[10px] text-slate-500">Cọc: <b className="text-slate-800">{money(DEPOSIT)}</b></p>
+                  <p className="text-[10px] text-slate-500">Cọc: <b className="text-slate-800">{money(platformConfig.deposit_amount)}</b></p>
                 </div>
               </div>
 
@@ -765,8 +770,8 @@ export default function ParkingMapPage() {
               )}
             </div>
           </div>
-          <button onClick={() => void reserve()} disabled={submitting || !!loadError || !selected.dbId || !durationInfo || !startTime || selected.status === "disabled" || (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now()) || conflictingBookings.length > 0 || new Date(startTime).getTime() < Date.now()} className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold rounded-xl flex justify-center items-center gap-2 shadow-md shadow-blue-500/25 transition active:scale-95 disabled:opacity-50">
-            <Clock3 size={16} /> {submitting ? "Đang kiểm tra ô..." : "Tiếp tục đặt chỗ & thanh toán cọc"}</button>
+          <button onClick={() => void reserve()} disabled={platformConfig.maintenance_mode || submitting || !!loadError || !selected.dbId || !durationInfo || !startTime || selected.status === "disabled" || (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now()) || conflictingBookings.length > 0 || new Date(startTime).getTime() < Date.now()} className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold rounded-xl flex justify-center items-center gap-2 shadow-md shadow-blue-500/25 transition active:scale-95 disabled:opacity-50">
+            <Clock3 size={16} /> {platformConfig.maintenance_mode ? "Hệ thống đang bảo trì" : submitting ? "Đang kiểm tra ô..." : "Tiếp tục đặt chỗ & thanh toán cọc"}</button>
         </div>
       )}
     </BottomSheet>

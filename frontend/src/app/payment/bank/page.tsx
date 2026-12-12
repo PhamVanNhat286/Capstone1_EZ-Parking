@@ -4,14 +4,13 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Check, Clock3, Copy, ExternalLink, Landmark, LoaderCircle } from 'lucide-react';
 import { API_BASE_URL } from '@/lib/config';
-import { getLotByIdApi } from '@/lib/api';
+import { DEFAULT_PLATFORM_CONFIG, getLotByIdApi, getPlatformConfigApi, type PlatformConfig } from '@/lib/api';
 import { lots } from '@/lib/mock/lots';
 import { calculateDetailedFee } from '@/lib/pricing';
 import { calculateVoucherDiscount, checkVoucherEligibility, findVoucherByCode } from '@/lib/vouchers';
 import { useStore } from '@/store';
 import { formatBookingRange } from '@/lib/booking-time';
 
-const DEPOSIT = 50_000;
 const money = (n: number) => Math.max(0, Math.round(n)).toLocaleString('vi-VN') + 'đ';
 
 type BankPayment = {
@@ -42,6 +41,9 @@ export default function BankPaymentPage() {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
   const [now, setNow] = useState(Date.now());
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
+  useEffect(() => { void getPlatformConfigApi().then(setPlatformConfig); }, []);
+  const depositAmount = booking?.depositAmount ?? platformConfig.deposit_amount;
 
   const fallbackLot = lots.find((lot) => lot.id === booking?.lotId) || lots[0];
   const [hourlyRate, setHourlyRate] = useState(fallbackLot.price);
@@ -241,7 +243,7 @@ export default function BankPaymentPage() {
           </div>
           <div>
             <p className="text-xs text-emerald-100">Số tiền cần chuyển</p>
-            <p className="text-3xl font-black tracking-tight">{money(payment?.amount_vnd ?? DEPOSIT)}</p>
+            <p className="text-3xl font-black tracking-tight">{money(payment?.amount_vnd ?? depositAmount)}</p>
           </div>
           <div className="pt-2 border-t border-white/15 text-xs text-emerald-100">
             Hệ thống <b className="text-white font-black">tự xác nhận</b> khi tiền vào tài khoản
@@ -378,7 +380,7 @@ export default function BankPaymentPage() {
               <p className="font-extrabold text-xs text-emerald-900">Tiền cọc chuyển khoản</p>
               <p className="text-[10px] text-emerald-700">Khấu trừ 100% khi xuất bãi</p>
             </div>
-            <strong className="text-lg text-emerald-700 font-black">{money(DEPOSIT)}</strong>
+            <strong className="text-lg text-emerald-700 font-black">{money(depositAmount)}</strong>
           </div>
         </section>
 

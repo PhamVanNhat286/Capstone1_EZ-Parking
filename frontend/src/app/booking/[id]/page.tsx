@@ -3,14 +3,13 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Building2, CalendarClock, CarFront, Clock3, Info, Landmark, MapPin, ShieldCheck, Tag, Wallet, X } from "lucide-react";
-import { getLotByIdApi, releaseSpotApi } from "@/lib/api";
+import { DEFAULT_PLATFORM_CONFIG, getLotByIdApi, getPlatformConfigApi, releaseSpotApi, type PlatformConfig } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
 import { useStore } from "@/store";
 import { calculateDetailedFee } from "@/lib/pricing";
 import { formatBookingTime, parseBookingTime } from "@/lib/booking-time";
 import { calculateVoucherDiscount, checkVoucherEligibility, findVoucherByCode } from "@/lib/vouchers";
 
-const DEPOSIT = 50_000;
 const money = (n: number) => Math.max(0, Math.round(n)).toLocaleString("vi-VN") + "đ";
 const clock = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 const formatBookingHour = (value?: string | null): string => {
@@ -46,6 +45,9 @@ export default function CheckoutPage() {
   const [agree, setAgree] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [promoInput, setPromoInput] = useState("");
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
+  useEffect(() => { void getPlatformConfigApi().then(setPlatformConfig); }, []);
+  const depositAmount = booking?.depositAmount ?? platformConfig.deposit_amount;
   const fallback = lots.find((l) => l.id === booking?.lotId) || lots[0];
   const [lotName, setLotName] = useState(fallback.name);
   const [address, setAddress] = useState(fallback.address);
@@ -306,14 +308,14 @@ export default function CheckoutPage() {
             <p className="font-extrabold text-xs text-blue-900">Tiền cọc thanh toán ngay</p>
             <p className="text-[10px] text-blue-700">Được khấu trừ 100% khi trả xe</p>
           </div>
-          <strong className="text-xl text-blue-700">{money(DEPOSIT)}</strong>
+          <strong className="text-xl text-blue-700">{money(depositAmount)}</strong>
         </div>
         <p className="text-[11px] text-slate-500 flex items-start gap-1">
           <Info size={14} className="shrink-0 mt-0.5"/>
           <span>
-            {finalEstimatedFee <= DEPOSIT
-              ? `Phí còn lại cần trả: 0đ (Tiền cọc ${money(DEPOSIT)} đã đủ cho ${hours} giờ đỗ, bãi xe sẽ hoàn lại ${money(DEPOSIT - finalEstimatedFee)} khi bạn trả xe).`
-              : `Phí thanh toán thêm khi xuất bãi: ${money(finalEstimatedFee - DEPOSIT)} (đã trừ cọc ${money(DEPOSIT)}).`}
+            {finalEstimatedFee <= depositAmount
+              ? `Phí còn lại cần trả: 0đ (Tiền cọc ${money(depositAmount)} đã đủ cho ${hours} giờ đỗ, bãi xe sẽ hoàn lại ${money(depositAmount - finalEstimatedFee)} khi bạn trả xe).`
+              : `Phí thanh toán thêm khi xuất bãi: ${money(finalEstimatedFee - depositAmount)} (đã trừ cọc ${money(depositAmount)}).`}
           </span>
         </p>
       </section>

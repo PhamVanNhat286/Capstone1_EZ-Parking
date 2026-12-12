@@ -22,6 +22,7 @@ export type Booking = {
   estimatedHours?: number;
   startTime?: string;
   endTime?: string;
+  depositAmount?: number;
   status: BookingStatus;
   holdExpiresAt: number; // timestamp
   arrivalExpiresAt?: number; // timestamp
@@ -104,7 +105,7 @@ type StoreState = {
   login: (userData?: { id?: string | number; name?: string; phone?: string; email?: string; token?: string; role?: string; avatar?: string; vehicles?: Vehicle[] }) => void;
   updateUser: (data: Partial<{ name: string; phone: string; email: string; avatar: string }>) => void;
   logout: () => void;
-  holdSpot: (lotId: string, spotId: string, vehicleId: string, estimatedHours?: number, startTime?: string, endTime?: string, backendId?: number, serverHoldExpiresAt?: number) => void;
+  holdSpot: (lotId: string, spotId: string, vehicleId: string, estimatedHours?: number, startTime?: string, endTime?: string, backendId?: number, serverHoldExpiresAt?: number, depositAmount?: number) => void;
   setBookingHours: (hours: number, startTime?: string, endTime?: string) => void;
   isDemo: boolean;
   setDemo: (val: boolean) => void;
@@ -112,7 +113,7 @@ type StoreState = {
   appliedVoucherCode: string | null;
   applyVoucher: (code: string) => void;
   clearVoucher: () => void;
-  payDeposit: (method: "vnpay" | "bank" | "momo" | "card" | "wallet") => void;
+  payDeposit: (method: "vnpay" | "bank" | "momo" | "card" | "wallet", serverArrivalExpiresAt?: number) => void;
   cancelBooking: () => void;
   releaseSpot: () => void;
   completeBooking: () => void;
@@ -522,7 +523,7 @@ export const useStore = create<StoreState>()(
         });
       },
       
-      holdSpot: (lotId, spotId, vehicleId, estimatedHours = 2, startTime, endTime, backendId, serverHoldExpiresAt) => {
+      holdSpot: (lotId, spotId, vehicleId, estimatedHours = 2, startTime, endTime, backendId, serverHoldExpiresAt, depositAmount) => {
         const newBooking: Booking = {
           id: backendId ? `EZ-${backendId}` : "EZ-" + Math.floor(Math.random() * 10000),
           backendId,
@@ -532,6 +533,7 @@ export const useStore = create<StoreState>()(
           estimatedHours,
           startTime,
           endTime,
+          depositAmount,
           status: "holding",
           holdExpiresAt: serverHoldExpiresAt || (Date.now() + 10 * 60 * 1000), // 10 minutes from now
           createdAt: Date.now(),
@@ -551,7 +553,7 @@ export const useStore = create<StoreState>()(
           : null,
       })),
 
-      payDeposit: (method) => {
+      payDeposit: (method, serverArrivalExpiresAt) => {
         const { activeBooking } = get();
         if (!activeBooking) return;
         set({
@@ -561,7 +563,7 @@ export const useStore = create<StoreState>()(
             ...activeBooking,
             status: "paid",
             paymentMethod: method,
-            arrivalExpiresAt: new Date(activeBooking.startTime || Date.now()).getTime() + 20 * 60 * 1000,
+            arrivalExpiresAt: serverArrivalExpiresAt || (new Date(activeBooking.startTime || Date.now()).getTime() + 20 * 60 * 1000),
           },
         });
       },

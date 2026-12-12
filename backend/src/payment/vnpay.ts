@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { query } from '../config/db';
+import { loadPlatformConfig } from '../config/platform-config';
 import { authenticateToken, type AuthRequest } from '../middlewares/auth.middleware';
 import { confirmDeposit, getHeldReservation, withPaymentTransaction } from './reservation';
 
@@ -75,6 +76,7 @@ export async function recordReply(values: Record<string, unknown>) {
   if (typeof ref !== 'string' || !/^[0-9a-f]{24}$/.test(ref)) {
     return { code: '01', message: 'Order not found' };
   }
+  const { arrival_timeout_minutes } = await loadPlatformConfig();
   return withPaymentTransaction(async (client) => {
     const found = await client.query(
       'SELECT booking_id, amount_vnd, status FROM vnpay_payment_attempts WHERE txn_ref=$1 FOR UPDATE',
@@ -122,7 +124,7 @@ export async function recordReply(values: Record<string, unknown>) {
     }
     const success = values.vnp_ResponseCode === '00' && values.vnp_TransactionStatus === '00';
     const status = success
-      ? await confirmDeposit(client, Number(String(attempt.booking_id).slice(3)), 'vnpay', ref, Number(attempt.amount_vnd))
+      ? await confirmDeposit(client, Number(String(attempt.booking_id).slice(3)), 'vnpay', ref, Number(attempt.amount_vnd), arrival_timeout_minutes)
       : 'failed';
     await client.query(
       'UPDATE vnpay_payment_attempts SET status=$2, transaction_no=$3, bank_code=$4, confirmed_at=NOW() WHERE txn_ref=$1',

@@ -661,6 +661,39 @@ export async function deleteBankAccountApi(token: string, id: string | number) {
   }
 }
 
+export interface PlatformConfig {
+  hold_timeout_minutes: number;
+  arrival_timeout_minutes: number;
+  deposit_amount: number;
+  commission_rate: number;
+  maintenance_mode: boolean;
+}
+
+export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
+  hold_timeout_minutes: 10,
+  arrival_timeout_minutes: 20,
+  deposit_amount: 50000,
+  commission_rate: 5,
+  maintenance_mode: false,
+};
+
+export async function getPlatformConfigApi(): Promise<PlatformConfig> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/platform-config`, { cache: "no-store" });
+    const json = await res.json();
+    if (!res.ok || !json?.success || !json?.data) return { ...DEFAULT_PLATFORM_CONFIG };
+    return {
+      hold_timeout_minutes: Number(json.data.hold_timeout_minutes) || DEFAULT_PLATFORM_CONFIG.hold_timeout_minutes,
+      arrival_timeout_minutes: Number(json.data.arrival_timeout_minutes) || DEFAULT_PLATFORM_CONFIG.arrival_timeout_minutes,
+      deposit_amount: Number(json.data.deposit_amount) || DEFAULT_PLATFORM_CONFIG.deposit_amount,
+      commission_rate: Number(json.data.commission_rate) || DEFAULT_PLATFORM_CONFIG.commission_rate,
+      maintenance_mode: Boolean(json.data.maintenance_mode),
+    };
+  } catch {
+    return { ...DEFAULT_PLATFORM_CONFIG };
+  }
+}
+
 export async function setDefaultBankAccountApi(token: string, id: string | number) {
   try {
     const res = await fetch(`${API_BASE_URL}/bank-accounts/${id}/default`, {
