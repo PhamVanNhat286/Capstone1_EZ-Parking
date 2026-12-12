@@ -230,8 +230,15 @@ export default function ProfilePage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordStrength, setPasswordStrength] = useState<"none" | "weak" | "medium" | "strong">("none");
 
-  // GPS state
+  // GPS state (đồng bộ với sessionStorage / localStorage của trang Khám phá)
   const [gpsEnabled, setGpsEnabled] = useState(true);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const status =
+      sessionStorage.getItem("ez_gps_status") || localStorage.getItem("ez_gps_status");
+    if (status === "denied") setGpsEnabled(false);
+    else if (status === "active") setGpsEnabled(true);
+  }, []);
 
   // Favorite lots synced with global store and all lots list
   const [allLots, setAllLots] = useState<Lot[]>(lots);
@@ -931,10 +938,8 @@ export default function ProfilePage() {
               </div>
             ) : (
               <div className="space-y-2.5">
-                {displayFavLots.map((lot: Lot, idx: number) => {
+                {displayFavLots.map((lot: Lot) => {
                   const isLotFav = isFav(lot.id);
-                  const quenSpot = idx === 0 ? "A-07" : "C-12";
-                  const floorLabel = idx === 0 ? "Tầng B2" : "Mặt đất";
 
                   return (
                     <div
@@ -948,9 +953,6 @@ export default function ProfilePage() {
                         <div>
                           <div className="flex items-center space-x-1.5">
                             <h3 className="text-sm font-bold text-slate-900">{lot.name}</h3>
-                            <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold">
-                              {floorLabel}
-                            </span>
                           </div>
                           <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{lot.address}</p>
                           <div className="flex items-center space-x-3 mt-1.5">
@@ -958,7 +960,6 @@ export default function ProfilePage() {
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                               <span>Còn {lot.available.total} chỗ</span>
                             </span>
-                            <span className="text-[11px] text-blue-600 font-medium">Ô quen: {quenSpot}</span>
                           </div>
                         </div>
                       </Link>
@@ -1055,7 +1056,6 @@ export default function ProfilePage() {
                   </div>
                   <div>
                     <div className="font-bold text-slate-800 text-xs">Thông báo giữ chỗ</div>
-                    <div className="text-[11px] text-slate-400">Nhắc hạn 10p cọc & 20p tới bãi</div>
                   </div>
                 </div>
                 {/* Toggle switch có animation */}
@@ -1081,7 +1081,6 @@ export default function ProfilePage() {
                   </div>
                   <div>
                     <div className="font-bold text-slate-800 text-xs">Truy cập vị trí (GPS)</div>
-                    <div className="text-[11px] text-slate-400">Tìm bãi trống gần xe nhất</div>
                   </div>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer">
@@ -1089,8 +1088,17 @@ export default function ProfilePage() {
                     type="checkbox"
                     checked={gpsEnabled}
                     onChange={(e) => {
-                      setGpsEnabled(e.target.checked);
-                      showToast(e.target.checked ? "Đã bật định vị GPS" : "Đã tắt định vị GPS");
+                      const next = e.target.checked;
+                      setGpsEnabled(next);
+                      try {
+                        sessionStorage.setItem("ez_gps_status", next ? "active" : "denied");
+                        localStorage.setItem("ez_gps_status", next ? "active" : "denied");
+                        if (!next) {
+                          sessionStorage.removeItem("ez_gps_coords");
+                          localStorage.removeItem("ez_gps_coords");
+                        }
+                      } catch { }
+                      showToast(next ? "Đã bật định vị GPS" : "Đã tắt định vị GPS");
                     }}
                     className="sr-only peer"
                   />
@@ -1109,7 +1117,6 @@ export default function ProfilePage() {
                   </div>
                   <div>
                     <div className="font-bold text-slate-800 text-xs">Đổi mật khẩu</div>
-                    <div className="text-[11px] text-slate-400">Cập nhật mật khẩu định kỳ</div>
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400" />

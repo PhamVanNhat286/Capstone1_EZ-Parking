@@ -16,8 +16,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import { API_BASE_URL } from '@/lib/config';
+import { getLotByIdApi } from '@/lib/api';
 import { useStore } from '@/store';
-import { lots } from '@/lib/mock/lots';
+import { findFallbackLot } from '@/lib/mock/lots';
 
 type Payment = {
   booking_id: string;
@@ -63,7 +64,27 @@ function PaymentResult() {
 
   const targetBookingId = bookingIdParam || booking?.id || payment?.booking_id || '';
   const vehicle = vehicles.find((v) => v.id === booking?.vehicleId);
-  const lot = lots.find((l) => l.id === booking?.lotId);
+  const fallbackLot = booking?.lotId ? findFallbackLot(booking.lotId) : undefined;
+  const [lot, setLot] = useState<{ name: string; address?: string } | undefined>(
+    fallbackLot ? { name: fallbackLot.name, address: fallbackLot.address } : undefined
+  );
+
+  useEffect(() => {
+    if (!booking?.lotId) return;
+    const base = findFallbackLot(booking.lotId);
+    setLot({ name: base.name, address: base.address });
+    let cancelled = false;
+    void getLotByIdApi(booking.lotId).then((dbLot) => {
+      if (cancelled || !dbLot) return;
+      setLot({
+        name: dbLot.name || base.name,
+        address: dbLot.address || base.address,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [booking?.lotId]);
 
   // Xử lý thanh toán qua Ví EZ-Space (xác nhận thành công ngay)
   useEffect(() => {

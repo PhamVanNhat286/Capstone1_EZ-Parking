@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronDown, CircleHelp, Clock3, Compass, ExternalLink, Info, LocateFixed, MapPin, Navigation2, QrCode, RefreshCw, ShieldCheck, Ticket, X, ZoomIn, ZoomOut } from "lucide-react";
 import { getLotByIdApi } from "@/lib/api";
-import { lots } from "@/lib/mock/lots";
+import { findFallbackLot } from "@/lib/mock/lots";
 import { useStore } from "@/store";
 
 const formatTime = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
@@ -17,7 +17,7 @@ export default function NavigationPage() {
   const vehicles = useStore((s) => s.vehicles);
   const booking = active?.id === id ? active : history.find((b) => b.id === id);
   const vehicle = vehicles.find((v) => v.id === booking?.vehicleId);
-  const fallback = lots.find((l) => l.id === booking?.lotId) || lots[0];
+  const fallback = findFallbackLot(booking?.lotId);
   const [destination, setDestination] = useState({ name: fallback.name, address: fallback.address, lat: fallback.latitude, lng: fallback.longitude });
   const [origin, setOrigin] = useState<{ lat: number; lng: number } | null>(null);
   const [locationStatus, setLocationStatus] = useState<"idle" | "loading" | "granted" | "denied">("idle");
@@ -29,7 +29,7 @@ export default function NavigationPage() {
   useEffect(() => { setReady(true); const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
   useEffect(() => {
     if (!booking?.lotId) return;
-    const base = lots.find((l) => l.id === booking.lotId) || lots[0];
+    const base = findFallbackLot(booking.lotId);
     setDestination({ name: base.name, address: base.address, lat: base.latitude, lng: base.longitude });
     let cancelled = false;
     void getLotByIdApi(booking.lotId).then((d) => {

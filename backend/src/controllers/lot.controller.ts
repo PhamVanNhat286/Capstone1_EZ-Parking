@@ -2,10 +2,35 @@ import { Request, Response } from "express";
 import { query } from "../config/db";
 import { AuthRequest } from "../middlewares/auth.middleware";
 
-// GET /api/lots - Lấy danh sách tất cả các bãi xe kèm số lượng ô trống
+// GET /api/lots - Lấy danh sách tất cả các bãi xe kèm số lượng ô trống thời gian thực
 export const getLots = async (req: Request, res: Response): Promise<void> => {
   try {
     const sql = `
+      WITH slot_effective AS (
+        SELECT
+          s.id,
+          s.parking_lot_id,
+          s.slot_type,
+          CASE
+            WHEN s.status = 'unavailable' THEN 'unavailable'
+            WHEN s.status = 'occupied' OR EXISTS (
+              SELECT 1 FROM reservations r
+              WHERE r.slot_id = s.id AND r.status = 'entered'
+            ) THEN 'occupied'
+            WHEN EXISTS (
+              SELECT 1 FROM reservations r
+              WHERE r.slot_id = s.id
+                AND r.status IN ('holding', 'paid')
+                AND r.start_time < NOW() + INTERVAL '1 hour'
+                AND (r.expected_end_time > NOW() OR (r.status = 'paid' AND r.arrival_expires_at > NOW()))
+                AND (r.status <> 'holding' OR r.hold_expires_at > NOW())
+            ) THEN 'holding'
+            WHEN s.status = 'holding' THEN 'available'
+            ELSE s.status::text
+          END AS effective_status
+        FROM slots s
+        WHERE s.is_active = TRUE
+      )
       SELECT 
         l.id,
         l.name,
@@ -17,15 +42,15 @@ export const getLots = async (req: Request, res: Response): Promise<void> => {
         l.close_time,
         l.capacity AS total,
         l.status,
-        COUNT(CASE WHEN s.status = 'available' THEN 1 END) AS available_total,
-        COUNT(CASE WHEN s.status = 'available' AND s.slot_type = 'standard' THEN 1 END) AS available_sedan,
-        COUNT(CASE WHEN s.status = 'available' AND s.slot_type = 'large' THEN 1 END) AS available_suv,
-        COUNT(CASE WHEN s.status = 'available' AND s.slot_type = 'ev_charging' THEN 1 END) AS available_ev,
-        COUNT(CASE WHEN s.status = 'holding' THEN 1 END) AS holding,
-        COUNT(CASE WHEN s.status = 'occupied' THEN 1 END) AS occupied,
+        COUNT(CASE WHEN se.effective_status = 'available' THEN 1 END) AS available_total,
+        COUNT(CASE WHEN se.effective_status = 'available' AND se.slot_type = 'standard' THEN 1 END) AS available_sedan,
+        COUNT(CASE WHEN se.effective_status = 'available' AND se.slot_type = 'large' THEN 1 END) AS available_suv,
+        COUNT(CASE WHEN se.effective_status = 'available' AND se.slot_type = 'ev_charging' THEN 1 END) AS available_ev,
+        COUNT(CASE WHEN se.effective_status = 'holding' THEN 1 END) AS holding,
+        COUNT(CASE WHEN se.effective_status = 'occupied' THEN 1 END) AS occupied,
         COALESCE(p.hourly_rate, 20000) AS price
       FROM parking_lots l
-      LEFT JOIN slots s ON s.parking_lot_id = l.id AND s.is_active = TRUE
+      LEFT JOIN slot_effective se ON se.parking_lot_id = l.id
       LEFT JOIN (
         SELECT DISTINCT ON (parking_lot_id) parking_lot_id, hourly_rate
         FROM pricing_rules
@@ -117,7 +142,7 @@ export const getLotSlots = async (req: AuthRequest, res: Response): Promise<void
         WHEN EXISTS (
           SELECT 1 FROM reservations r
           WHERE r.slot_id=s.id AND r.status IN ('holding', 'paid')
-            AND r.start_time <= NOW()
+            AND r.start_time < NOW() + INTERVAL '1 hour'
             AND (r.expected_end_time > NOW() OR (r.status='paid' AND r.arrival_expires_at > NOW()))
             AND (r.status <> 'holding' OR r.hold_expires_at > NOW())
         ) THEN 'holding'

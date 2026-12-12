@@ -334,7 +334,12 @@ export default function AuthPage() {
         }, 1200);
       } else {
         setStatus("idle");
-        const errMsg = res.message || "Tài khoản hoặc mật khẩu không chính xác";
+        const errMsg =
+          typeof res?.message === "string"
+            ? res.message
+            : typeof res?.message?.message === "string"
+              ? res.message.message
+              : "Tài khoản hoặc mật khẩu không chính xác";
         setErrors({ general: errMsg });
         addToast(errMsg, "error");
       }

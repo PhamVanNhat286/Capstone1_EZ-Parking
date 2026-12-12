@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { query } from '../config/db';
+import { authenticateToken, type AuthRequest } from '../middlewares/auth.middleware';
 import { confirmDeposit, getHeldReservation, withPaymentTransaction } from './reservation';
 
 const router = Router();
@@ -48,10 +49,15 @@ function qrUrl(bin: string, accountNumber: string, accountName: string, code: st
   return `https://img.vietqr.io/image/${bin}-${accountNumber}-compact2.svg?${params}`;
 }
 
-router.post('/create-bank', async (req: Request, res: Response) => {
+router.post('/create-bank', authenticateToken, async (req: AuthRequest, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ success: false, message: 'Vui lòng đăng nhập để thanh toán' });
   const bookingId = req.body?.bookingId;
   const reservation = await getHeldReservation(bookingId);
   if (!reservation) return res.status(400).json({ success: false, message: 'Đơn giữ chỗ không còn hiệu lực' });
+  if (reservation.userId !== userId && req.user?.role !== 'admin') {
+    return res.status(403).json({ success: false, message: 'Bạn không có quyền thanh toán cho đơn giữ chỗ này' });
+  }
   let account: SepayAccount;
   try {
     account = await getSepayAccount();

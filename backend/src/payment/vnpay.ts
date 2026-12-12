@@ -1,8 +1,8 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { query } from '../config/db';
+import { authenticateToken, type AuthRequest } from '../middlewares/auth.middleware';
 import { confirmDeposit, getHeldReservation, withPaymentTransaction } from './reservation';
-import { authenticateToken, AuthRequest } from '../middlewares/auth.middleware';
 
 const router = Router();
 function credentials() {
@@ -134,11 +134,16 @@ export async function recordReply(values: Record<string, unknown>) {
   });
 }
 
-router.post('/create-vnpay', async (req: Request, res: Response) => {
+router.post('/create-vnpay', authenticateToken, async (req: AuthRequest, res: Response) => {
   try {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ success: false, message: 'Vui lòng đăng nhập để thanh toán' });
     const { bookingId } = req.body;
     const reservation = await getHeldReservation(bookingId);
     if (!reservation) return res.status(400).json({ success: false, message: 'Đơn giữ chỗ không còn hiệu lực' });
+    if (reservation.userId !== userId && req.user?.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Bạn không có quyền thanh toán cho đơn giữ chỗ này' });
+    }
     const { tmnCode, secret } = credentials();
     if (!tmnCode || !secret) return res.status(503).json({ success: false, message: 'Chưa cấu hình VNPay' });
 

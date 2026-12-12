@@ -1,40 +1,126 @@
-name: EZ-Space CI
+name: EZ-Space Full-System CI
 
 on:
   push:
-    branches: [main, develop]
+    branches:
+      - main
+      - develop
+      - "integration/**"
+      - "release/**"
   pull_request:
-    branches: [main, develop]
+    branches:
+      - main
+      - develop
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-backend:
-    name: Check & Build Backend
+  database-and-backends:
+    name: PostgreSQL 16 + Core & Admin Backends
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ./backend
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: backend/package-lock.json
-      - run: npm ci
-      - run: npm run build
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ez_space
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d ez_space"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
 
-  build-frontend:
-    name: Check & Build Frontend
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ./frontend
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: ez_space
+      JWT_SECRET: ezspace_jwt_secret_capstone_2026
+      ADMIN_PORT: "8000"
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm run build
+          node-version: "22"
+
+      - name: Apply 19-table schema and seed data
+        run: |
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d ez_space -v ON_ERROR_STOP=1 -f database/schema.sql
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -d ez_space -v ON_ERROR_STOP=1 -f database/seed.sql
+
+      - name: Install & Build Core Backend
+        working-directory: backend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Generate Partner SQL Contract & Verify Live PostgreSQL Schema
+        run: |
+          node partner-frontend/scripts/generate-database.mjs
+          npm --prefix backend run db:partner:check
+
+      - name: Run Partner Backend Unit & Integration Tests
+        working-directory: backend
+        run: |
+          npm run test:partner:unit
+          npm run test:partner
+
+      - name: Install, Typecheck, Build & Test Admin Backend
+        working-directory: EZ-Space-Admin/admin/backend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm test
+
+  frontends:
+    name: Client, Partner & Admin Frontends
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Typecheck & Build Customer Frontend (Port 3000)
+        working-directory: frontend
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:5000/api
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+
+      - name: Test, Typecheck & Build Partner Frontend (Port 3001)
+        working-directory: partner-frontend
+        env:
+          PARTNER_BACKEND_URL: http://127.0.0.1:5000
+          NEXT_PUBLIC_ADMIN_ORIGIN: http://localhost:3002
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+          npm run build
+
+      - name: Typecheck & Build Admin Frontend (Port 3002)
+        working-directory: EZ-Space-Admin/admin/frontend
+        env:
+          ADMIN_API_ORIGIN: http://127.0.0.1:8000
+          NEXT_PUBLIC_PARTNER_ORIGIN: http://localhost:3001
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build

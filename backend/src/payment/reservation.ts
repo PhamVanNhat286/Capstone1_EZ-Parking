@@ -4,6 +4,7 @@ import { arrivalDeadline } from '../config/booking-policy';
 
 export type HeldReservation = {
   id: number;
+  userId: number;
   depositAmount: number;
   holdExpiresAt: Date;
 };
@@ -13,7 +14,7 @@ export async function getHeldReservation(bookingId: unknown): Promise<HeldReserv
   const id = Number(bookingId.slice(3));
   if (!Number.isSafeInteger(id)) return null;
   const found = await query(
-    'SELECT id, deposit_amount, hold_expires_at FROM reservations WHERE id=$1 AND status=$2 AND hold_expires_at > NOW()',
+    'SELECT id, user_id, deposit_amount, hold_expires_at FROM reservations WHERE id=$1 AND status=$2 AND hold_expires_at > NOW()',
     [id, 'holding'],
   );
   if (!found.rowCount) return null;
@@ -21,6 +22,7 @@ export async function getHeldReservation(bookingId: unknown): Promise<HeldReserv
   if (!Number.isSafeInteger(depositAmount) || depositAmount <= 0) return null;
   return {
     id,
+    userId: Number(found.rows[0].user_id),
     depositAmount,
     holdExpiresAt: new Date(found.rows[0].hold_expires_at),
   };
