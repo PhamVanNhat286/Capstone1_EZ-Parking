@@ -6,6 +6,10 @@ import SqlWorkspace from "@/components/partner/SqlWorkspace";
 export const metadata: Metadata = {
   title: "Hệ thống EZ-Space",
   description: "Ứng dụng riêng dành cho đối tác EZ-Space.",
+  icons: {
+    icon: "/logo.png",
+    apple: "/logo.png",
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

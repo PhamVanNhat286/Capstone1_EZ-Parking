@@ -10,7 +10,8 @@ export const metadata: Metadata = {
   title: "EZ-Space Smart Parking",
   description: "Tìm kiếm và đặt chỗ đỗ xe dễ dàng",
   icons: {
-    icon: "/icon.svg",
+    icon: "/logo.png",
+    apple: "/logo.png",
   },
 };
 

@@ -49,9 +49,11 @@ export function AdminSignIn({ onAdminSuccess, initialMessage = '' }: AdminSignIn
     <main className="grid min-h-dvh place-items-center bg-[radial-gradient(ellipse_at_top,#dbeafe,#f6f9fe_70%)] px-4 py-7 text-[#172f50]">
       <section className="w-full max-w-[440px] rounded-[20px] border border-[#e0e9f6] bg-white p-6 shadow-[0_20px_70px_#17478b0d] sm:p-8">
         <div className="mb-8 flex items-center gap-[11px]">
-          <span className="grid h-[43px] w-[43px] place-items-center rounded-xl bg-[#2563eb] text-[27px] font-extrabold text-white">
-            P
-          </span>
+          <img
+            src="/logo.png"
+            alt="EZ-Space"
+            className="h-[43px] w-[43px] rounded-xl object-cover shadow-[0_3px_10px_rgba(37,99,235,0.18)]"
+          />
           <b className="text-[21px] font-extrabold">EZ-Space</b>
         </div>
         <div className="mb-4 grid h-[50px] w-[50px] place-items-center rounded-[14px] bg-[#eff6ff] text-[#2563eb]">

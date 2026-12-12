@@ -1163,11 +1163,13 @@ export default function ProfilePage() {
               <span>Đăng xuất</span>
             </button>
 
-            {/* Logo P & Slogan chân trang */}
+            {/* Logo & Slogan chân trang */}
             <div className="pt-1 text-center flex flex-col items-center justify-center space-y-1">
-              <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-primary to-blue-400 text-white font-black text-xs flex items-center justify-center shadow-sm">
-                P
-              </div>
+              <img
+                src="/logo.png"
+                alt="EZ-Space"
+                className="w-7 h-7 rounded-lg object-cover shadow-sm"
+              />
               <span className="text-[10px] font-semibold text-slate-400">
                 EZ-Space • Đỗ xe thông minh, không lo hết chỗ
               </span>

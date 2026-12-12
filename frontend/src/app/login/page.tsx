@@ -690,16 +690,11 @@ export default function AuthPage() {
         <div className="relative pt-3 px-6 shrink-0 flex items-center justify-between z-20">
           {/* Logo Badge */}
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 via-blue-500 to-sky-400 p-0.5 shadow-md shadow-blue-500/20 flex items-center justify-center">
-              <div
-                className={`w-full h-full rounded-[14px] flex items-center justify-center backdrop-blur-sm ${isDark ? "bg-navy-950/80" : "bg-white"
-                  }`}
-              >
-                <span className="font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-sky-500 text-xl tracking-tighter">
-                  P
-                </span>
-              </div>
-            </div>
+            <img
+              src="/logo.png"
+              alt="EZ-Space"
+              className="w-10 h-10 rounded-2xl object-cover shadow-md shadow-blue-500/20 shrink-0"
+            />
             <div>
               <div className="flex items-center gap-1">
                 <h1 className="font-bold text-lg tracking-tight bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 bg-clip-text text-transparent">

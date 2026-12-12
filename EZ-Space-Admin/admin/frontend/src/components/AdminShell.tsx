@@ -163,9 +163,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <div className="flex-1 overflow-y-auto">
           <div className="flex h-[76px] items-center justify-between border-b border-slate-200 px-5">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand text-xl font-extrabold text-white shadow-[0_3px_10px_rgba(37,99,235,0.18)]">
-                P
-              </div>
+              <img
+                src="/logo.png"
+                alt="EZ-Space"
+                className="h-10 w-10 rounded-xl object-cover shadow-[0_3px_10px_rgba(37,99,235,0.18)]"
+              />
               <div>
                 <b className="block text-[17px] font-extrabold leading-tight text-slate-900">
                   EZ-Space
