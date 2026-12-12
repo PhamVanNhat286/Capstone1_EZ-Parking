@@ -57,7 +57,14 @@ export async function api<T = unknown>(
     if (response.status === 401 && !['login', 'auth', 'sso'].includes(cleanEndpoint)) {
       unauthorizedHandler?.();
     }
-    throw new Error(result?.error || `Lỗi HTTP ${response.status}`);
+    const rawError = result?.error ?? result?.message;
+    const errorMessage =
+      typeof rawError === 'string'
+        ? rawError
+        : typeof rawError?.message === 'string'
+          ? rawError.message
+          : `Lỗi HTTP ${response.status}`;
+    throw new Error(errorMessage);
   }
   return result as T;
 }
