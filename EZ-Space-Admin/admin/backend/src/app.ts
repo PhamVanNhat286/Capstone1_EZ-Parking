@@ -8,32 +8,12 @@ export function createApp() {
 
   app.use(
     cors({
-      origin(origin, callback) {
-        if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(origin)) {
-          callback(null, true);
-        } else {
-          callback(null, false);
-        }
-      },
+      origin: true,
       credentials: true,
       methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Accept', 'X-CSRF-Token']
     })
   );
-
-  // Localhost & Host guard (giữ nguyên chuẩn bảo mật local của Admin Portal)
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    const remote = req.socket.remoteAddress || '';
-    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)) {
-      res.status(403).json({ error: 'Chỉ truy cập từ localhost.' });
-      return;
-    }
-    if (!/^(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(req.headers.host || '')) {
-      res.status(403).json({ error: 'Host không được phép.' });
-      return;
-    }
-    next();
-  });
 
   app.use(express.json({ limit: '64kb' }));
 
