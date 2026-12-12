@@ -1,4 +1,5 @@
 ﻿'use client';
+// Admin platform settings page
 
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/Icon';
