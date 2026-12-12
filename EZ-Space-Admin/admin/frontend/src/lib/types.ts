@@ -26,6 +26,7 @@ export interface SummaryResponse {
     ev_charging: number;
     large: number;
     disabled: number;
+    pending?: number;
   };
   sessions: {
     total: number;
@@ -101,6 +102,8 @@ export interface DashboardResponse {
     name: string;
     address: string;
     capacity: number;
+    status?: string;
+    slot_pending?: number;
     open_time: string;
     close_time: string;
     created_at: string;
@@ -138,6 +141,7 @@ interface LotListItem {
   slot_available: number;
   slot_occupied: number;
   slot_holding: number;
+  slot_pending?: number;
   min_rate: number | null;
 }
 
@@ -154,6 +158,10 @@ interface LotSlot {
   slot_type: string;
   status: string;
   is_active: boolean;
+  approval_status?: string;
+  approved_by?: number | null;
+  approved_at?: string | null;
+  approver_name?: string | null;
 }
 
 interface PricingRule {

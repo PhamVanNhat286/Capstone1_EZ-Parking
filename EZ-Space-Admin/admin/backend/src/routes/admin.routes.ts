@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import { cfg } from '../config/env';
 import { dashboard, summary } from '../controllers/dashboard';
 import { logs } from '../controllers/logs';
-import { lot, lots, lotStatus } from '../controllers/lots';
+import { approveLotSlot, createLotSlot, lot, lots, lotStatus } from '../controllers/lots';
 import { revenue } from '../controllers/revenue';
 import {
   loadCurrentConfig,
@@ -355,6 +355,41 @@ adminRouter.patch(
       res,
       200,
       await lotStatus({ ...body, id: String(req.params.id || ''), _actorId: actorId })
+    );
+  })
+);
+
+adminRouter.post(
+  '/admin/lots/:id/slots',
+  handleAdminRoute(async (req, res, ses) => {
+    const actorId = await requireAdminSession(res, ses);
+    if (!actorId) return;
+    if (!requireMutationGuards(req, res, ses)) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    sendJson(
+      res,
+      201,
+      await createLotSlot({ ...body, id: String(req.params.id || ''), _actorId: actorId })
+    );
+  })
+);
+
+adminRouter.patch(
+  '/admin/lots/:id/slots/:slotId/approval',
+  handleAdminRoute(async (req, res, ses) => {
+    const actorId = await requireAdminSession(res, ses);
+    if (!actorId) return;
+    if (!requireMutationGuards(req, res, ses)) return;
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    sendJson(
+      res,
+      200,
+      await approveLotSlot({
+        ...body,
+        id: String(req.params.id || ''),
+        slotId: String(req.params.slotId || ''),
+        _actorId: actorId
+      })
     );
   })
 );

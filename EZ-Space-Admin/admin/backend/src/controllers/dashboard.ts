@@ -27,7 +27,8 @@ export async function summary() {
            COUNT(*) FILTER (WHERE slot_type = 'standard')::int standard,
            COUNT(*) FILTER (WHERE slot_type = 'ev_charging')::int ev_charging,
            COUNT(*) FILTER (WHERE slot_type = 'large')::int large,
-           COUNT(*) FILTER (WHERE slot_type = 'disabled')::int disabled
+           COUNT(*) FILTER (WHERE slot_type = 'disabled')::int disabled,
+           COUNT(*) FILTER (WHERE COALESCE(approval_status, 'approved') = 'pending')::int pending
     FROM slots
   `);
 
@@ -132,12 +133,21 @@ export async function dashboard(params: RangeQueryParams = {}) {
   `);
 
   const pending = await q(`
-    SELECT l.id, l.name, l.address, l.capacity, l.open_time, l.close_time, l.created_at,
+    SELECT l.id, l.name, l.address, l.capacity, l.status, l.open_time, l.close_time, l.created_at,
+           (SELECT COUNT(*)::int
+            FROM slots s
+            WHERE s.parking_lot_id = l.id
+              AND COALESCE(s.approval_status, 'approved') = 'pending') slot_pending,
            STRING_AGG(DISTINCT u.full_name, ', ') managers
     FROM parking_lots l
     LEFT JOIN parking_lot_managers m ON m.parking_lot_id = l.id
     LEFT JOIN users u ON u.id = m.manager_id
     WHERE l.status = 'pending'
+       OR EXISTS (
+         SELECT 1 FROM slots s
+         WHERE s.parking_lot_id = l.id
+           AND COALESCE(s.approval_status, 'approved') = 'pending'
+       )
     GROUP BY l.id
     ORDER BY l.created_at ASC
     LIMIT 10
