@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { query } from '../config/db';
+import { loadPlatformConfig } from '../config/platform-config';
 import { authenticateToken, type AuthRequest } from '../middlewares/auth.middleware';
 import { confirmDeposit, getHeldReservation, withPaymentTransaction } from './reservation';
 
@@ -137,6 +138,7 @@ async function syncFromSepayApi(attemptId: string) {
       ? transactionDate.replace(' ', 'T') + '+07:00'
       : transactionDate);
     if (Number.isNaN(receivedAt.getTime()) || receivedAt < new Date(attempt.created_at)) continue;
+    const { arrival_timeout_minutes } = await loadPlatformConfig();
     await withPaymentTransaction(async (client) => {
       const locked = await client.query(
         'SELECT booking_id, amount_vnd, expires_at, status FROM bank_payment_attempts WHERE attempt_id=$1 FOR UPDATE',
@@ -145,7 +147,7 @@ async function syncFromSepayApi(attemptId: string) {
       const current = locked.rows[0];
       if (!current || current.status !== 'pending') return;
       const status = receivedAt <= new Date(current.expires_at)
-        ? await confirmDeposit(client, Number(String(current.booking_id).slice(3)), 'bank', transactionId, Number(current.amount_vnd))
+        ? await confirmDeposit(client, Number(String(current.booking_id).slice(3)), 'bank', transactionId, Number(current.amount_vnd), arrival_timeout_minutes)
         : 'late';
       await client.query(
         'UPDATE bank_payment_attempts SET status=$2, sepay_transaction_id=$3, confirmed_at=$4 WHERE attempt_id=$1',

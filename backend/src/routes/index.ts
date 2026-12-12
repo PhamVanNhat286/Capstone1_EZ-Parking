@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { query } from "../config/db";
+import { loadPlatformConfig } from "../config/platform-config";
 import { getWorkerStatus } from "../services/expiration.worker";
 import lotRoutes from "./lot.routes";
 import authRoutes from "./auth.routes";
@@ -42,6 +43,11 @@ router.get("/health", async (_req, res) => {
     },
     worker,
   });
+});
+
+router.get("/platform-config", async (_req, res) => {
+  const data = await loadPlatformConfig();
+  res.json({ success: true, data });
 });
 
 router.use("/auth", authRoutes);

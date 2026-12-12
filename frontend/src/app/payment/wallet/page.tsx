@@ -5,12 +5,11 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, CheckCircle2, Clock3, Info, LoaderCircle, ShieldCheck, Wallet, PlusCircle } from 'lucide-react';
 import { useStore } from '@/store';
 import { lots } from '@/lib/mock/lots';
-import { getLotByIdApi, getWalletApi, payDepositApi } from '@/lib/api';
+import { DEFAULT_PLATFORM_CONFIG, getLotByIdApi, getPlatformConfigApi, getWalletApi, payDepositApi, type PlatformConfig } from '@/lib/api';
 import { formatBookingRange } from '@/lib/booking-time';
 import { calculateDetailedFee } from '@/lib/pricing';
 import { calculateVoucherDiscount, checkVoucherEligibility, findVoucherByCode } from '@/lib/vouchers';
 
-const DEPOSIT = 50_000;
 const money = (n: number) => Math.max(0, Math.round(n)).toLocaleString('vi-VN') + 'đ';
 
 export default function WalletPaymentPage() {
@@ -29,6 +28,9 @@ export default function WalletPaymentPage() {
   const [balanceLoaded, setBalanceLoaded] = useState(false);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
+  useEffect(() => { void getPlatformConfigApi().then(setPlatformConfig); }, []);
+  const depositAmount = booking?.depositAmount ?? platformConfig.deposit_amount;
 
   const fallbackLot = lots.find((lot) => lot.id === booking?.lotId) || lots[0];
   const [hourlyRate, setHourlyRate] = useState(fallbackLot.price);
@@ -60,7 +62,7 @@ export default function WalletPaymentPage() {
   const parkingTimeRange = formatBookingRange(booking?.startTime, booking?.endTime);
 
   const remaining = booking?.status === 'holding' ? Math.max(0, Math.ceil((booking.holdExpiresAt - now) / 1000)) : 0;
-  const hasEnoughBalance = balanceLoaded && walletBalance >= DEPOSIT;
+  const hasEnoughBalance = balanceLoaded && walletBalance >= depositAmount;
 
   useEffect(() => {
     if (!user?.token) {
@@ -121,7 +123,7 @@ export default function WalletPaymentPage() {
     }
 
     if (!hasEnoughBalance || !user?.token) {
-      setError(`Số dư ví (${money(walletBalance)}) không đủ thanh toán tiền cọc (${money(DEPOSIT)}).`);
+      setError(`Số dư ví (${money(walletBalance)}) không đủ thanh toán tiền cọc (${money(depositAmount)}).`);
       return;
     }
 
@@ -142,9 +144,10 @@ export default function WalletPaymentPage() {
       const txRef = `EZW-${Date.now().toString(36).toUpperCase()}`;
       const latest = await getWalletApi(user.token);
       if (latest.success && latest.data?.balance !== undefined) setWalletBalance(Number(latest.data.balance));
-      payDeposit("wallet");
+      const arrivalMs = payRes.data?.arrival_expires_at ? new Date(payRes.data.arrival_expires_at).getTime() : undefined;
+      payDeposit("wallet", arrivalMs);
       addToast("Thanh toán cọc bằng Ví EZ-Space thành công!", "success");
-      router.replace(`/payment/result?method=wallet&bookingId=${encodeURIComponent(booking.id)}&amount=${DEPOSIT}&txRef=${encodeURIComponent(txRef)}`);
+      router.replace(`/payment/result?method=wallet&bookingId=${encodeURIComponent(booking.id)}&amount=${depositAmount}&txRef=${encodeURIComponent(txRef)}`);
     } catch (err: any) {
       setError(err?.message || 'Không thể thanh toán bằng ví. Số dư chưa bị trừ.');
     } finally {
@@ -215,7 +218,7 @@ export default function WalletPaymentPage() {
             <p className="text-3xl font-black tracking-tight">{balanceLoaded ? money(walletBalance) : 'Đang tải...'}</p>
           </div>
           <div className="pt-2 border-t border-white/15 flex justify-between items-center text-xs text-blue-100">
-            <span>Tiền cọc cần trừ: <b className="text-white font-black">{money(DEPOSIT)}</b></span>
+            <span>Tiền cọc cần trừ: <b className="text-white font-black">{money(depositAmount)}</b></span>
             {!hasEnoughBalance && (
               <button
                 type="button"
@@ -271,7 +274,7 @@ export default function WalletPaymentPage() {
               <p className="font-extrabold text-xs text-blue-900">Tiền cọc thanh toán từ ví</p>
               <p className="text-[10px] text-blue-700">Khấu trừ 100% khi xuất bãi</p>
             </div>
-            <strong className="text-lg text-blue-700 font-black">{money(DEPOSIT)}</strong>
+            <strong className="text-lg text-blue-700 font-black">{money(depositAmount)}</strong>
           </div>
         </section>
 

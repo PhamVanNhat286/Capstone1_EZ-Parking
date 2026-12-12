@@ -31,11 +31,14 @@ import { clsx } from "clsx";
 import { useStore, AIMessage, getUserChatKey } from "@/store";
 import { lots, Lot } from "@/lib/mock/lots";
 import {
+  DEFAULT_PLATFORM_CONFIG,
   getLotsApi,
+  getPlatformConfigApi,
   getChatHistoryApi,
   saveChatMessageApi,
   syncChatHistoryApi,
   clearChatHistoryApi,
+  type PlatformConfig,
 } from "@/lib/api";
 import { getFallbackResponse, calculateDistance } from "@/lib/ai/fallback";
 
@@ -135,6 +138,8 @@ function AIContent() {
 
   // Chat input & state
   const [input, setInput] = useState("");
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
+  useEffect(() => { void getPlatformConfigApi().then(setPlatformConfig); }, []);
   const [isTyping, setIsTyping] = useState(false);
   const [typingStatus, setTypingStatus] = useState("Đang phân tích yêu cầu bãi đỗ...");
   const [hasSpeech, setHasSpeech] = useState(false);
@@ -529,7 +534,22 @@ function AIContent() {
 
   const handleConfirmBooking = () => {
     if (!bookingModal) return;
-    holdSpot(bookingModal.lotId, bookingModal.slotCode, activeVehicle.id);
+    if (platformConfig.maintenance_mode) {
+      addToast("Hệ thống đang bảo trì, tạm ngưng nhận lượt đặt chỗ mới.", "error");
+      setBookingModal(null);
+      return;
+    }
+    holdSpot(
+      bookingModal.lotId,
+      bookingModal.slotCode,
+      activeVehicle.id,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      Date.now() + platformConfig.hold_timeout_minutes * 60 * 1000,
+      bookingModal.deposit
+    );
     useStore.getState().clearToasts();
     const targetSpot = bookingModal.slotCode;
     setBookingModal(null);
@@ -864,18 +884,19 @@ function AIContent() {
                                       Xem sơ đồ
                                     </Link>
                                     <button
+                                      disabled={platformConfig.maintenance_mode}
                                       onClick={() =>
                                         setBookingModal({
                                           lotId: lot.id,
                                           lotName: lot.name,
                                           slotCode: "A-03",
-                                          deposit: 50000,
+                                          deposit: platformConfig.deposit_amount,
                                         })
                                       }
-                                      className="py-2 px-2 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold text-[11px] text-center shadow-sm hover:shadow active:scale-95 transition flex items-center justify-center space-x-1"
+                                      className="py-2 px-2 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold text-[11px] text-center shadow-sm hover:shadow active:scale-95 transition flex items-center justify-center space-x-1 disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
                                       <ShieldCheck size={13} />
-                                      <span>Giữ chỗ</span>
+                                      <span>{platformConfig.maintenance_mode ? "Đang bảo trì" : "Giữ chỗ"}</span>
                                     </button>
                                   </div>
                                 </div>
@@ -1111,7 +1132,7 @@ function AIContent() {
                   <span className="text-slate-500 font-medium">Thời gian giữ chỗ:</span>
                   <span className="font-bold text-amber-600 flex items-center">
                     <span className="w-2 h-2 rounded-full bg-amber-500 mr-1.5 animate-pulse" />
-                    10 phút đếm ngược
+                    {platformConfig.hold_timeout_minutes} phút đếm ngược
                   </span>
                 </div>
                 <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
@@ -1134,11 +1155,16 @@ function AIContent() {
                   Để sau
                 </button>
                 <button
+                  disabled={platformConfig.maintenance_mode}
                   onClick={handleConfirmBooking}
-                  className="py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 font-bold text-[13px] text-white shadow-md shadow-blue-500/20 active:scale-95 transition flex items-center justify-center space-x-1.5"
+                  className="py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 font-bold text-[13px] text-white shadow-md shadow-blue-500/20 active:scale-95 transition flex items-center justify-center space-x-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <ShieldCheck size={16} />
-                  <span>Giữ chỗ 10 phút</span>
+                  <span>
+                    {platformConfig.maintenance_mode
+                      ? "Hệ thống đang bảo trì"
+                      : `Giữ chỗ ${platformConfig.hold_timeout_minutes} phút`}
+                  </span>
                 </button>
               </div>
             </motion.div>

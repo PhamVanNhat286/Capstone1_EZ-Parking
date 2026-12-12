@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { pool, query } from '../config/db';
-import { arrivalDeadline } from '../config/booking-policy';
+import { arrivalDeadline, LATE_ARRIVAL_MINUTES } from '../config/booking-policy';
 
 export type HeldReservation = {
   id: number;
@@ -34,6 +34,7 @@ export async function confirmDeposit(
   provider: 'vnpay' | 'bank',
   reference: string,
   amount: number,
+  arrivalMinutes: number = LATE_ARRIVAL_MINUTES,
 ): Promise<'success' | 'late'> {
   const found = await client.query(
     'SELECT id, status, hold_expires_at, deposit_amount, start_time FROM reservations WHERE id=$1 FOR UPDATE',
@@ -46,7 +47,7 @@ export async function confirmDeposit(
 
   await client.query(
     "UPDATE reservations SET status='paid', arrival_expires_at=$2, updated_at=NOW() WHERE id=$1",
-    [reservationId, arrivalDeadline(new Date(reservation.start_time))],
+    [reservationId, arrivalDeadline(new Date(reservation.start_time), arrivalMinutes)],
   );
   await client.query(
     "INSERT INTO payments (reservation_id, provider, transaction_ref, payment_type, amount, status, paid_at) VALUES ($1,$2,$3,'deposit',$4,'success',NOW())",
