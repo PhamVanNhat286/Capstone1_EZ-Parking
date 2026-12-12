@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { type ReactNode, useEffect } from 'react';
 import { useAdmin } from '@/context/AdminContext';
 import { n } from '@/lib/format';
@@ -20,7 +20,7 @@ interface NavMeta {
 
 const NAV_ITEMS: NavMeta[] = [
   {
-    href: '/',
+    href: '/admin/dashboard',
     label: 'Tổng quan nền tảng',
     icon: 'dashboard',
     crumb: 'Tổng quan nền tảng',
@@ -29,7 +29,7 @@ const NAV_ITEMS: NavMeta[] = [
       'Giám sát hoạt động vận hành, lưu lượng đặt chỗ, tình trạng ô đỗ và phê duyệt đối tác bãi xe trên toàn hệ thống.'
   },
   {
-    href: '/lots',
+    href: '/admin/lots',
     label: 'Quản lý bãi đỗ',
     icon: 'apartment',
     crumb: 'Quản lý & Phê duyệt bãi đỗ',
@@ -39,7 +39,7 @@ const NAV_ITEMS: NavMeta[] = [
     hasPendingBadge: true
   },
   {
-    href: '/users',
+    href: '/admin/users',
     label: 'Quản lý người dùng',
     icon: 'group',
     crumb: 'Quản lý người dùng hệ thống',
@@ -48,7 +48,7 @@ const NAV_ITEMS: NavMeta[] = [
       'Quản lý hồ sơ khách hàng, chủ bãi đỗ xe, phương tiện cá nhân và trạng thái hoạt động của tài khoản.'
   },
   {
-    href: '/revenue',
+    href: '/admin/revenue',
     label: 'Báo cáo doanh thu',
     icon: 'account_balance_wallet',
     crumb: 'Báo cáo doanh thu tổng',
@@ -57,7 +57,7 @@ const NAV_ITEMS: NavMeta[] = [
       'Admin nhận 5% tiền thực thu của mỗi lượt đặt ô giữ xe sau hoàn tiền; chủ bãi nhận 95% còn lại.'
   },
   {
-    href: '/logs',
+    href: '/admin/logs',
     label: 'Nhật ký hệ thống',
     icon: 'receipt_long',
     crumb: 'Nhật ký hệ thống & Đối soát',
@@ -66,7 +66,7 @@ const NAV_ITEMS: NavMeta[] = [
       'Theo dõi lịch sử thao tác quản trị hệ thống, phê duyệt bãi đỗ và lịch sử vận hành của chủ bãi trên toàn nền tảng EZ-Space.'
   },
   {
-    href: '/settings',
+    href: '/admin/settings',
     label: 'Cài đặt nền tảng',
     icon: 'settings',
     crumb: 'Cài đặt nền tảng',
@@ -78,6 +78,7 @@ const NAV_ITEMS: NavMeta[] = [
 
 export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || '/';
+  const router = useRouter();
   const {
     authReady,
     authenticated,
@@ -94,9 +95,21 @@ export function AdminShell({ children }: { children: ReactNode }) {
   } = useAdmin();
 
   const current =
-    NAV_ITEMS.find(item =>
-      item.href === '/' ? pathname === '/' : pathname.startsWith(item.href)
-    ) || NAV_ITEMS[0];
+    NAV_ITEMS.find(item => pathname === item.href || pathname.startsWith(`${item.href}/`)) ||
+    NAV_ITEMS[0];
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!authenticated) {
+      if (pathname !== '/login') {
+        router.replace('/login');
+      }
+      return;
+    }
+    if (pathname === '/login' || pathname === '/' || pathname === '/admin') {
+      router.replace('/admin/dashboard');
+    }
+  }, [authReady, authenticated, pathname, router]);
 
   useEffect(() => {
     document.title = 'Hệ thống EZ-Space';
@@ -131,7 +144,13 @@ export function AdminShell({ children }: { children: ReactNode }) {
   if (!authenticated) {
     return (
       <>
-        <AdminSignIn onAdminSuccess={completeLogin} initialMessage={authMessage} />
+        <AdminSignIn
+          onAdminSuccess={(name, email, csrf) => {
+            completeLogin(name, email, csrf);
+            router.replace('/admin/dashboard');
+          }}
+          initialMessage={authMessage}
+        />
         {toastNode}
       </>
     );
@@ -150,7 +169,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         .join('')
     : '--';
   const resolvedSubtitle =
-    current.href === '/revenue'
+    current.href === '/admin/revenue'
       ? `Admin nhận ${commPct}% tiền thực thu của mỗi lượt đặt ô giữ xe sau hoàn tiền; chủ bãi nhận ${ownerPct}% còn lại.`
       : current.subtitle;
 
@@ -189,7 +208,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <nav className="flex flex-col gap-[5px] px-3">
             {NAV_ITEMS.map(item => {
               const active =
-                item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+                pathname === item.href || pathname.startsWith(`${item.href}/`);
               return (
                 <Link
                   key={item.href}
@@ -272,7 +291,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <nav className="mx-5 mt-2.5 flex gap-[7px] overflow-x-auto pb-3 lg:hidden">
           {NAV_ITEMS.map(item => {
             const active =
-              item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+              pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <Link
                 key={item.href}
@@ -313,9 +332,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
                   Chế độ bảo trì hệ thống đang được kích hoạt trong Cài đặt nền tảng.
                 </span>
               </div>
-              {pathname !== '/settings' ? (
+              {pathname !== '/admin/settings' ? (
                 <Link
-                  href="/settings"
+                  href="/admin/settings"
                   className="btn btn-sm border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
                 >
                   Quản lý trong Cài đặt

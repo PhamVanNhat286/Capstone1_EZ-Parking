@@ -34,7 +34,9 @@ export function AdminSignIn({ onAdminSuccess, initialMessage = '' }: AdminSignIn
     try {
       const res = await api<LoginApiResponse>('login', 'POST', { email, password });
       if (res.role === 'manager' && res.token) {
-        window.location.href = `${PARTNER_ORIGIN}?token=${encodeURIComponent(res.token)}`;
+        const partnerUrl = new URL('/partner/dashboard', PARTNER_ORIGIN);
+        partnerUrl.searchParams.set('token', res.token);
+        window.location.href = partnerUrl.href;
         return;
       }
       onAdminSuccess(res.user || '', res.email || '', res.csrf);

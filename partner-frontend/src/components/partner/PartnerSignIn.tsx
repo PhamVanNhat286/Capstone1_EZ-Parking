@@ -18,7 +18,7 @@ export default function PartnerSignIn({ onLogin, message }: { onLogin: (token: s
       try {
         const data = await partnerRequest<{ token: string; user: { role: string } }>('/auth/login', null, 'POST', { email: String(form.get('account') ?? '').trim(), password: String(form.get('password') ?? '') });
         if (data.user.role === 'admin') {
-          const adminUrl = new URL(process.env.NEXT_PUBLIC_ADMIN_ORIGIN || 'http://localhost:3002');
+          const adminUrl = new URL('/admin/dashboard', process.env.NEXT_PUBLIC_ADMIN_ORIGIN || 'http://localhost:3002');
           adminUrl.searchParams.set('token', data.token);
           window.location.href = adminUrl.href;
           return;

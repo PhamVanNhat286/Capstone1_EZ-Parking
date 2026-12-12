@@ -100,12 +100,13 @@ test('Admin uses sql/schema.sql and sql/seed.sql and runs strictly from PostgreS
 test('Next.js frontend has AdminSignIn and all 6 core App Router pages and does not show DB connection pills or login.html', () => {
   const frontendAppDir = path.join(adminRoot, 'frontend/src/app');
   const pages = [
-    'page.tsx',
-    'lots/page.tsx',
-    'users/page.tsx',
-    'revenue/page.tsx',
-    'logs/page.tsx',
-    'settings/page.tsx'
+    'login/page.tsx',
+    'admin/dashboard/page.tsx',
+    'admin/lots/page.tsx',
+    'admin/users/page.tsx',
+    'admin/revenue/page.tsx',
+    'admin/logs/page.tsx',
+    'admin/settings/page.tsx'
   ];
 
   assert.ok(
@@ -116,7 +117,6 @@ test('Next.js frontend has AdminSignIn and all 6 core App Router pages and does 
     assert.ok(fs.existsSync(path.join(frontendAppDir, page)), `Thiếu trang Next.js: ${page}`);
   }
   assert.ok(!fs.existsSync(path.join(frontendAppDir, 'data/page.tsx')), 'Trang /data phải được gỡ bỏ');
-  assert.ok(!fs.existsSync(path.join(frontendAppDir, 'login/page.tsx')), 'Trang /login riêng phải được gỡ bỏ khi dùng AdminSignIn');
 
   const allFrontendSrc = walk(path.join(adminRoot, 'frontend/src'))
     .filter(f => /\.(ts|tsx)$/.test(f))

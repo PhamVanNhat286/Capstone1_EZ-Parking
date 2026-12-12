@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import type { PartnerData } from '@/lib/database-model';
 import { PartnerApiError, partnerRequest, type PartnerSnapshot, type PartnerEditor } from '@/lib/partner-api';
 import PartnerSignIn from './PartnerSignIn';
@@ -16,6 +17,8 @@ const Context = createContext<Workspace | null>(null);
 const storageKey = 'ez_space_partner_token';
 
 export default function SqlWorkspace({ children }: { children: ReactNode }) {
+  const pathname = usePathname() || '/';
+  const router = useRouter();
   const [ready, setReady] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
@@ -31,7 +34,8 @@ export default function SqlWorkspace({ children }: { children: ReactNode }) {
     tokenRef.current = null; requestSeq.current++;
     sessionStorage.removeItem(storageKey);
     setToken(null); setSnapshot(null); select(''); setSyncError('');
-  }, []);
+    router.replace('/login');
+  }, [router]);
   const refresh = useCallback(async () => {
     const currentToken = tokenRef.current;
     if (!currentToken) return;
@@ -63,6 +67,16 @@ export default function SqlWorkspace({ children }: { children: ReactNode }) {
     setToken(saved);
     setReady(true);
   }, []);
+  useEffect(() => {
+    if (!ready) return;
+    if (!token) {
+      if (pathname !== '/login') router.replace('/login');
+      return;
+    }
+    if (pathname === '/login' || pathname === '/' || pathname === '/partner') {
+      router.replace('/partner/dashboard');
+    }
+  }, [ready, token, pathname, router]);
   useEffect(() => {
     if (!token) return;
     const update = () => { if (!document.hidden) void refresh().catch(() => {}); };
@@ -111,6 +125,7 @@ export default function SqlWorkspace({ children }: { children: ReactNode }) {
   if (!ready) return <p role="status" style={{ padding: 32 }}>Đang khởi tạo Partner…</p>;
   if (!token) return <PartnerSignIn message={authMessage} onLogin={next => {
     tokenRef.current = next; sessionStorage.setItem(storageKey, next); setAuthMessage(''); setSyncError(''); setToken(next);
+    router.replace('/partner/dashboard');
   }} />;
   if (!snapshot) return <div style={{ maxWidth: 480, padding: 32, margin: '80px auto', lineHeight: 1.8 }}>
     <h1>EZ-Space Partner</h1><p role={syncError ? 'alert' : 'status'}>{syncError || 'Đang lấy dữ liệu từ PostgreSQL…'}</p>
