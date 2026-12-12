@@ -145,6 +145,12 @@ export async function toggleLot(client: PoolClient, manager: string, lotId: stri
 }
 export async function saveSlot(client: PoolClient, manager: string, input: any, recordId?: string) {
   const lotId = id(input.parking_lot_id), lot = await ownLot(client, manager, lotId);
+  await client.query(`
+    ALTER TABLE slots
+      ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'approved',
+      ADD COLUMN IF NOT EXISTS approved_by BIGINT REFERENCES users(id),
+      ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ
+  `);
   const before = recordId ? (await client.query('SELECT * FROM slots WHERE id=$1 AND parking_lot_id=$2 FOR UPDATE', [recordId, lotId])).rows[0] : null;
   if (recordId && !before) throw new PartnerError(404, 'Không tìm thấy ô trong bãi.');
   if (before) {
@@ -156,8 +162,28 @@ export async function saveSlot(client: PoolClient, manager: string, input: any, 
     if (Number(count) >= lot.capacity) throw new PartnerError(409, 'Số ô đã đạt sức chứa khai báo.');
   }
   if (!['standard', 'large', 'ev_charging', 'disabled'].includes(input.slot_type) || !['available', 'unavailable'].includes(input.status) || typeof input.is_active !== 'boolean') throw new PartnerError(400, 'Loại ô, trạng thái hoặc khai thác không hợp lệ.');
-  const after = await write(client, 'slots', { parking_lot_id: lotId, code: text(input.code, 10, 'Mã ô'), row_index: number(input.row_index, 0, 1000, 'Hàng', true), col_index: number(input.col_index, 0, 1000, 'Cột', true), slot_type: input.slot_type, status: input.status, is_active: input.is_active }, recordId);
-  await log(client, manager, lotId, 'slot_updated', 'slots', after.id, before, after, 'Cấu hình vị trí và tình trạng ô đỗ');
+  const awaitingApproval = !before || before.approval_status === 'pending' || before.approval_status === 'rejected';
+  const after = await write(
+    client,
+    'slots',
+    {
+      parking_lot_id: lotId,
+      code: text(input.code, 10, 'Mã ô'),
+      row_index: number(input.row_index, 0, 1000, 'Hàng', true),
+      col_index: number(input.col_index, 0, 1000, 'Cột', true),
+      slot_type: input.slot_type,
+      status: awaitingApproval ? 'unavailable' : input.status,
+      is_active: awaitingApproval ? false : input.is_active,
+      ...(awaitingApproval ? { approval_status: 'pending', approved_by: null, approved_at: null } : {}),
+    },
+    recordId
+  );
+  const note = !before
+    ? 'Thêm ô đỗ mới chờ Admin duyệt'
+    : awaitingApproval
+      ? 'Cập nhật ô đỗ đang chờ Admin duyệt'
+      : 'Cấu hình vị trí và tình trạng ô đỗ';
+  await log(client, manager, lotId, 'slot_updated', 'slots', after.id, before, after, note);
   return after.id;
 }
 export async function deleteSlot(client: PoolClient, manager: string, input: { parking_lot_id?: unknown; expected_updated_at?: unknown }, slotId: string) {

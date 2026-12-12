@@ -146,6 +146,11 @@ export const initDbTables = async () => {
         ON user_bank_accounts (LOWER(TRIM(bank_name)), LOWER(TRIM(account_number)));
       CREATE INDEX IF NOT EXISTS idx_user_bank_accounts_user 
         ON user_bank_accounts (user_id);
+
+      ALTER TABLE slots
+        ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'approved',
+        ADD COLUMN IF NOT EXISTS approved_by BIGINT REFERENCES users(id),
+        ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
     `);
     console.log("[Database] Core tables verified successfully.");
   } catch (error) {
