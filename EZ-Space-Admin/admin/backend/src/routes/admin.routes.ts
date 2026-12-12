@@ -126,11 +126,6 @@ async function requireAdminSession(res: Response, ses: SessionState): Promise<nu
 }
 
 function requireMutationGuards(req: Request, res: Response, ses: SessionState): boolean {
-  const origin = String(req.headers.origin || '');
-  if (origin !== '' && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/i.test(origin)) {
-    sendJson(res, 403, { error: 'Origin không hợp lệ.' });
-    return false;
-  }
   const csrfHeader = String(req.headers['x-csrf-token'] || '');
   if (!csrfHeader || csrfHeader !== ses.csrf) {
     sendJson(res, 403, { error: 'CSRF token không hợp lệ.' });
