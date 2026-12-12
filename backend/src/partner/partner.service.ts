@@ -83,7 +83,14 @@ export async function loadSnapshot(client: PoolClient, managerId: string) {
     pricing_rules: pricing, reservations, payments, qr_tickets: tickets, parking_sessions: sessions,
     audit_logs: audit, manager_history: history,
   };
-  return { manager_id: String(manager.id), synced_at: new Date().toISOString(), data: Object.fromEntries(Object.entries(data).map(([table, rows]) => [table, publicRows(rows)])) };
+  const cfgRow = (await client.query(
+    `SELECT new_value FROM audit_logs WHERE action='PLATFORM_SETTINGS_UPDATED' AND entity_type='platform_settings' AND entity_id=1 ORDER BY id DESC LIMIT 1`,
+  )).rows[0];
+  const rawCommission = Number(cfgRow?.new_value?.commission_rate);
+  const commissionRate = Number.isFinite(rawCommission) && rawCommission >= 1 && rawCommission <= 30
+    ? Math.round(rawCommission * 2) / 2
+    : 5;
+  return { manager_id: String(manager.id), synced_at: new Date().toISOString(), commission_rate: commissionRate, data: Object.fromEntries(Object.entries(data).map(([table, rows]) => [table, publicRows(rows)])) };
 }
 
 const managerHistoryActions = new Set([
@@ -254,7 +261,16 @@ async function loadTicket(client: PoolClient, manager: string, input: any, lock:
     throw new PartnerError(403, 'Bạn không được phân công quản lý bãi của vé này.');
   }
   const row = (await client.query(ticketSql, [reservationId])).rows[0];
-  const paid = (await client.query(`SELECT COALESCE(SUM(CASE WHEN payment_type='refund' THEN -amount ELSE amount END),0) AS total FROM payments WHERE reservation_id=$1 AND status='success'`, [reservationId])).rows[0].total;
+  const paid = (await client.query(
+    `SELECT COALESCE(SUM(
+      CASE
+        WHEN payment_type='refund' AND status IN ('success','refunded') THEN -amount
+        WHEN payment_type IN ('deposit','final') AND status='success' THEN amount
+        ELSE 0
+      END
+    ),0) AS total FROM payments WHERE reservation_id=$1`,
+    [reservationId],
+  )).rows[0].total;
   return { ...row, paid_total: paid };
 }
 export async function kioskLookup(client: PoolClient, manager: string, input: any) {
@@ -292,6 +308,12 @@ export async function kioskCheckOut(client: PoolClient, manager: string, input: 
   await write(client, 'slots', { status: 'available' }, r.slot_id);
   await write(client, 'reservations', { status: 'completed', total_amount: total }, r.id);
   const after = await write(client, 'parking_sessions', { check_out_at: new Date(), checked_out_by: manager, final_amount: total, status: 'completed' }, session.id);
+  if (due > 0) {
+    await client.query(
+      "INSERT INTO payments(reservation_id,provider,transaction_ref,payment_type,amount,status,paid_at) VALUES($1,'card',$2,'final',$3,'success',NOW())",
+      [r.id, `TX-FINAL-${r.id}-${Date.now()}`, due],
+    );
+  }
   await log(client, manager, r.parking_lot_id, 'CHECK_OUT', 'parking_sessions', session.id, session, after, `Xác nhận ra bãi vé ${code} · ${minutes} phút · cần thu thêm ${due}đ`);
   return { ...ticketView(await loadTicket(client, manager, { code: String(r.id) }, false)), duration_minutes: minutes, amount_due: due };
 }

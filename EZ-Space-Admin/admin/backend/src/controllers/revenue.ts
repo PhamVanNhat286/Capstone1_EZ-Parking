@@ -10,7 +10,7 @@ export async function revenue(params: RangeQueryParams = {}) {
   const a = [range.from, range.to];
 
   const totals = await first(
-    `SELECT COUNT(*)::int transactions,
+    `SELECT COUNT(*) FILTER (WHERE status = 'success' AND payment_type IN ('deposit', 'final'))::int transactions,
             COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type IN ('deposit', 'final')), 0) received,
             COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type = 'deposit'), 0) deposits,
             COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type = 'final'), 0) finals,
@@ -39,7 +39,7 @@ export async function revenue(params: RangeQueryParams = {}) {
 
   const byProvider = await q(
     `SELECT provider,
-            COUNT(*)::int transactions,
+            COUNT(*) FILTER (WHERE status = 'success' AND payment_type IN ('deposit', 'final'))::int transactions,
             COALESCE(SUM(amount) FILTER (WHERE status = 'success' AND payment_type IN ('deposit', 'final')), 0) received,
             COALESCE(SUM(amount) FILTER (WHERE payment_type = 'refund' AND status IN ('success', 'refunded')), 0) refunds
      FROM payments
@@ -50,15 +50,15 @@ export async function revenue(params: RangeQueryParams = {}) {
   );
 
   const byVehicle = await q(
-    `SELECT v.vehicle_type,
+    `SELECT COALESCE(v.vehicle_type::text, 'Khác') AS vehicle_type,
             COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'success' AND p.payment_type IN ('deposit', 'final')), 0) received,
             COALESCE(SUM(p.amount) FILTER (WHERE p.payment_type = 'refund' AND p.status IN ('success', 'refunded')), 0) refunds,
-            COUNT(DISTINCT p.reservation_id)::int bookings
+            COUNT(DISTINCT p.reservation_id) FILTER (WHERE p.status = 'success' AND p.payment_type IN ('deposit', 'final') AND r.status <> 'refunded')::int bookings
      FROM payments p
      JOIN reservations r ON r.id = p.reservation_id
-     JOIN vehicles v ON v.id = r.vehicle_id
+     LEFT JOIN vehicles v ON v.id = r.vehicle_id
      WHERE p.paid_at >= $1 AND p.paid_at < $2
-     GROUP BY v.vehicle_type
+     GROUP BY 1
      ORDER BY received DESC`,
     a
   );
@@ -72,7 +72,7 @@ export async function revenue(params: RangeQueryParams = {}) {
      JOIN parking_lots l ON l.id = r.parking_lot_id
      JOIN slots s ON s.id = r.slot_id
      JOIN users u ON u.id = r.user_id
-     JOIN vehicles v ON v.id = r.vehicle_id
+     LEFT JOIN vehicles v ON v.id = r.vehicle_id
      WHERE p.paid_at >= $1 AND p.paid_at < $2
      ORDER BY p.paid_at DESC, p.id DESC
      LIMIT 200`,

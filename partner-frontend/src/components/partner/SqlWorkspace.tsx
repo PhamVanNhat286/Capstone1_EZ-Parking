@@ -10,7 +10,7 @@ type Workspace = {
   refresh: () => Promise<void>; saveEditor: (editor: PartnerEditor, input: object) => Promise<void>;
   mutate: (path: string, input: object, method?: string) => Promise<void>;
   call: <T>(path: string, input: object, write?: boolean) => Promise<T>;
-  busy: boolean; syncError: string; syncedAt: string; signOut: () => void;
+  busy: boolean; syncError: string; syncedAt: string; commissionRate: number; signOut: () => void;
 };
 const Context = createContext<Workspace | null>(null);
 const storageKey = 'ez_space_partner_token';
@@ -116,7 +116,7 @@ export default function SqlWorkspace({ children }: { children: ReactNode }) {
     <h1>EZ-Space Partner</h1><p role={syncError ? 'alert' : 'status'}>{syncError || 'Đang lấy dữ liệu từ PostgreSQL…'}</p>
     {syncError && <><button onClick={() => void refresh().catch(() => {})}>Thử kết nối lại</button><span> · </span><button onClick={signOut}>Đăng nhập lại</button></>}
   </div>;
-  return <Context.Provider value={{ db: snapshot.data, managerId: snapshot.manager_id, selectedId, select, refresh, saveEditor, mutate, call, busy, syncError, syncedAt: snapshot.synced_at, signOut }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ db: snapshot.data, managerId: snapshot.manager_id, selectedId, select, refresh, saveEditor, mutate, call, busy, syncError, syncedAt: snapshot.synced_at, commissionRate: snapshot.commission_rate ?? 5, signOut }}>{children}</Context.Provider>;
 }
 export function useSqlWorkspace() {
   const value = useContext(Context);

@@ -1,6 +1,6 @@
 import type { PartnerData } from './database-model';
 
-export type PartnerSnapshot = { manager_id: string; synced_at: string; data: PartnerData };
+export type PartnerSnapshot = { manager_id: string; synced_at: string; commission_rate?: number; data: PartnerData };
 export type PartnerEditor = { kind: 'lot' | 'slot' | 'pricing' | 'profile'; id?: string };
 export class PartnerApiError extends Error {
   status: number;

@@ -9,7 +9,7 @@ const height = 300;
 const margin = { left: 76, right: 24, top: 24, bottom: 40 };
 const plotHeight = height - margin.top - margin.bottom;
 
-export default function RevenueBarChart({ buckets }: { buckets: RevenueBucket[] }) {
+export default function RevenueBarChart({ buckets, commissionRate = 5 }: { buckets: RevenueBucket[]; commissionRate?: number }) {
   const width = Math.max(760, buckets.length * 28 + margin.left + margin.right);
   const plotWidth = width - margin.left - margin.right;
   const groupWidth = plotWidth / Math.max(1, buckets.length);
@@ -33,7 +33,7 @@ export default function RevenueBarChart({ buckets }: { buckets: RevenueBucket[] 
   };
 
   return <div className={styles.root}>
-    <div className={styles.legend}><span><i />Thu thành công</span><span><i />Hoàn tiền thành công</span><span><i />Partner sau phí Admin 5%</span><small>Đơn vị: VNĐ</small></div>
+    <div className={styles.legend}><span><i />Thu thành công</span><span><i />Hoàn tiền thành công</span><span><i />Partner sau phí Admin {commissionRate}%</span><small>Đơn vị: VNĐ</small></div>
     <div className={styles.scroll}>
       <div className={styles.canvas} style={{ minWidth: width }}>
         <svg viewBox={`0 0 ${width} ${height}`} role="group" aria-label="Biểu đồ cột doanh thu và hoàn tiền theo thời gian"
@@ -63,7 +63,7 @@ export default function RevenueBarChart({ buckets }: { buckets: RevenueBucket[] 
           {buckets.map((row, index) => (index % labelEvery === 0 || index === buckets.length - 1) && <text key={row.key} x={x(index)} y={height - 13} textAnchor={index === 0 ? 'start' : index === buckets.length - 1 ? 'end' : 'middle'} className={styles.axisLabel} aria-hidden="true">{row.shortLabel}</text>)}
         </svg>
         {current && <div className={styles.tooltip} style={{ left: `${Math.max(20, Math.min(80, x(active!) / width * 100))}%` }} role="status">
-          <b>{current.label}</b><span>Thu thành công<strong>{money(current.receipts)}</strong></span><span>Hoàn tiền<strong>{money(current.refunds)}</strong></span><span>Phí Admin 5%<strong>{money(current.adminFee)}</strong></span><span>Partner sau phí Admin<strong>{money(current.partnerRevenue)}</strong></span><small>{current.transactions} giao dịch</small>
+          <b>{current.label}</b><span>Thu thành công<strong>{money(current.receipts)}</strong></span><span>Hoàn tiền<strong>{money(current.refunds)}</strong></span><span>Phí Admin {commissionRate}%<strong>{money(current.adminFee)}</strong></span><span>Partner sau phí Admin<strong>{money(current.partnerRevenue)}</strong></span><small>{current.transactions} giao dịch</small>
         </div>}
       </div>
     </div>
