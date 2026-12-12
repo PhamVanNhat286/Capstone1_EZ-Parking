@@ -5,7 +5,7 @@ import { AdminProvider } from '@/context/AdminContext';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'EZ-Space Admin — Hệ thống Quản trị Nền tảng',
+  title: 'Hệ thống EZ-Space',
   description:
     'Hệ thống Quản trị Nền tảng EZ-Space Smart Parking (Node.js + Next.js + Tailwind CSS + PostgreSQL)'
 };

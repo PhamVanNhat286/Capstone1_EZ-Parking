@@ -52,12 +52,7 @@ export function AdminSignIn({ onAdminSuccess, initialMessage = '' }: AdminSignIn
           <span className="grid h-[43px] w-[43px] place-items-center rounded-xl bg-[#2563eb] text-[27px] font-extrabold text-white">
             P
           </span>
-          <div>
-            <b className="text-[21px] font-extrabold">EZ-Space</b>
-            <small className="mt-0.5 block text-[9px] font-bold tracking-[1px] text-[#2563eb]">
-              ADMIN &amp; PARTNER PORTAL
-            </small>
-          </div>
+          <b className="text-[21px] font-extrabold">EZ-Space</b>
         </div>
         <div className="mb-4 grid h-[50px] w-[50px] place-items-center rounded-[14px] bg-[#eff6ff] text-[#2563eb]">
           <svg
@@ -76,12 +71,9 @@ export function AdminSignIn({ onAdminSuccess, initialMessage = '' }: AdminSignIn
             <path d="M7 10V7a5 5 0 0 1 10 0v3" />
           </svg>
         </div>
-        <h1 className="text-[21px] font-extrabold tracking-[-0.5px] sm:text-[23px]">
+        <h1 className="mb-6 text-[21px] font-extrabold tracking-[-0.5px] sm:text-[23px]">
           Đăng nhập Quản trị &amp; Đối tác
         </h1>
-        <p className="mb-6 mt-2.5 text-xs leading-[1.8] text-slate-500">
-          Hệ thống tự động nhận diện tài khoản Quản trị viên (Admin) hoặc Quản lý bãi xe (Partner).
-        </p>
         <form onSubmit={ev => void handleSubmit(ev)} className="grid gap-[17px]">
           <label className="grid gap-2 text-xs font-semibold text-[#53627b]">
             Email hoặc số điện thoại
@@ -115,14 +107,11 @@ export function AdminSignIn({ onAdminSuccess, initialMessage = '' }: AdminSignIn
           <button
             type="submit"
             disabled={busy}
-            className="flex min-h-[44px] items-center justify-center gap-[9px] rounded-[9px] bg-[#2563eb] text-[13px] font-bold text-white disabled:opacity-60"
+            className="flex min-h-[44px] items-center justify-center rounded-[9px] bg-[#2563eb] text-[13px] font-bold text-white disabled:opacity-60"
           >
-            <span>{busy ? 'Đang đăng nhập…' : 'Đăng nhập hệ thống'}</span>
+            <span>{busy ? 'Đang đăng nhập…' : 'Đăng nhập'}</span>
           </button>
         </form>
-        <footer className="mt-[22px] text-center text-[10px] leading-[1.8] text-slate-400">
-          Tự động chuyển hướng vào không gian làm việc tương ứng với vai trò tài khoản của bạn.
-        </footer>
       </section>
     </main>
   );

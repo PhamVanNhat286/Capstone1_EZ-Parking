@@ -99,9 +99,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
     ) || NAV_ITEMS[0];
 
   useEffect(() => {
-    document.title = !authenticated
-      ? 'EZ-Space Admin — Đăng nhập Quản trị & Đối tác'
-      : `EZ-Space Admin — ${current.heading}`;
+    document.title = 'Hệ thống EZ-Space';
   }, [authenticated, current.heading]);
 
   const toastNode = (

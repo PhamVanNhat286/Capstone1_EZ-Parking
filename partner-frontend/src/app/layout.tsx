@@ -4,7 +4,7 @@ import "./globals.css";
 import SqlWorkspace from "@/components/partner/SqlWorkspace";
 
 export const metadata: Metadata = {
-  title: "EZ-Space Partner",
+  title: "Hệ thống EZ-Space",
   description: "Ứng dụng riêng dành cho đối tác EZ-Space.",
 };
 
