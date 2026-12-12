@@ -1,7 +1,7 @@
 services:
   # ============================================================
-  # Backend - Express.js API
-  # Kết nối TRỰC TIẾP vào PostgreSQL trên máy của bạn (D:\postgresql)
+  # 1. Core Backend - Express.js API (Client + Partner)
+  # Kết nối TRỰC TIẾP vào PostgreSQL dùng chung trên máy chủ
   # ============================================================
   backend:
     build:
@@ -13,15 +13,20 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       PORT: ${PORT:-5000}
-      DB_HOST: host.docker.internal
-      DB_PORT: 5432
-      DB_USER: postgres
-      DB_PASSWORD: postgres
-      DB_NAME: postgres
+      DB_HOST: ${DOCKER_DB_HOST:-host.docker.internal}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-postgres}
       JWT_SECRET: ${JWT_SECRET:-ezspace_jwt_secret_capstone_2026}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       GMAIL_USER: ${GMAIL_USER:-}
       GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+      VNP_TMN_CODE: ${VNP_TMN_CODE:-}
+      VNP_HASH_SECRET: ${VNP_HASH_SECRET:-}
+      VNP_PAYMENT_URL: ${VNP_PAYMENT_URL:-https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
+      SEPAY_API_TOKEN: ${SEPAY_API_TOKEN:-}
+      SEPAY_BANK_ACCOUNT_NO: ${SEPAY_BANK_ACCOUNT_NO:-}
       NODE_ENV: production
     ports:
       - "5000:5000"
@@ -35,12 +40,14 @@ services:
       - ezspace-network
 
   # ============================================================
-  # Frontend - Next.js Customer App
+  # 2. Client Frontend - Next.js Customer App (Port 3000)
   # ============================================================
   frontend:
     build:
       context: ./frontend
       target: production
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:5000/api}
     container_name: ezspace-frontend
     restart: unless-stopped
     environment:
@@ -56,9 +63,65 @@ services:
     networks:
       - ezspace-network
 
-# ============================================================
-# Networks
-# ============================================================
+  # ============================================================
+  # 3. Partner Frontend - Parking Manager Portal (Port 3001)
+  # ============================================================
+  partner-frontend:
+    build:
+      context: .
+      dockerfile: partner-frontend/Dockerfile
+      target: production
+      args:
+        PARTNER_BACKEND_URL: http://backend:5000
+        NEXT_PUBLIC_ADMIN_ORIGIN: ${NEXT_PUBLIC_ADMIN_ORIGIN:-http://localhost:3002}
+    container_name: ezspace-partner-frontend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PARTNER_BACKEND_URL: http://backend:5000
+      NEXT_PUBLIC_ADMIN_ORIGIN: ${NEXT_PUBLIC_ADMIN_ORIGIN:-http://localhost:3002}
+    ports:
+      - "3001:3001"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - ezspace-network
+
+  # ============================================================
+  # 4. Admin Portal - Unified Admin & Partner SSO (Port 3002 + internal 127.0.0.1:8000)
+  # ============================================================
+  admin:
+    build:
+      context: ./EZ-Space-Admin/admin
+      target: production
+      args:
+        NEXT_PUBLIC_PARTNER_ORIGIN: ${NEXT_PUBLIC_PARTNER_ORIGIN:-http://localhost:3001}
+    container_name: ezspace-admin
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      ADMIN_PORT: 8000
+      DB_HOST: ${DOCKER_DB_HOST:-host.docker.internal}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-postgres}
+      JWT_SECRET: ${JWT_SECRET:-ezspace_jwt_secret_capstone_2026}
+      NEXT_PUBLIC_PARTNER_ORIGIN: ${NEXT_PUBLIC_PARTNER_ORIGIN:-http://localhost:3001}
+      NODE_ENV: production
+    ports:
+      - "3002:3002"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/api/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 25s
+    networks:
+      - ezspace-network
+
 networks:
   ezspace-network:
     driver: bridge

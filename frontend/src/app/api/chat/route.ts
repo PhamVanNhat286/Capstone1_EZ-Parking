@@ -1,23 +1,115 @@
 import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
-import { lots } from "@/lib/mock/lots";
+import { lots as mockLots, type Lot } from "@/lib/mock/lots";
+import { getLotsApi } from "@/lib/api";
 import { getFallbackResponse, calculateDistance } from "@/lib/ai/fallback";
+import { getCurrentLotRate } from "@/lib/pricing";
+
+const normalize = (str: string) =>
+  str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+const LEGACY_SLUG_TO_ID: Record<string, string> = {
+  "hai-chau-a": "1",
+  "cau-rong": "2",
+  "san-bay-t1": "3",
+};
+
+function resolveLotFromList(rawId: unknown, activeLots: Lot[]): Lot | undefined {
+  const key = String(rawId || "").trim();
+  if (!key) return undefined;
+  const direct = activeLots.find((l) => l.id === key);
+  if (direct) return direct;
+
+  const mapped = LEGACY_SLUG_TO_ID[key.toLowerCase()];
+  if (mapped) {
+    const byMapped = activeLots.find((l) => l.id === mapped);
+    if (byMapped) return byMapped;
+  }
+
+  const normKey = normalize(key);
+  return activeLots.find(
+    (l) => normalize(l.name).includes(normKey) || normKey.includes(normalize(l.name))
+  );
+}
+
+function detectMentionedLot(text: string, activeLots: Lot[]): Lot | undefined {
+  const normText = normalize(text || "");
+  if (!normText) return undefined;
+
+  // 1. Khớp trực tiếp theo tên bãi trong database (ưu tiên tên dài hơn trước)
+  const byNameLength = [...activeLots].sort((a, b) => b.name.length - a.name.length);
+  for (const lot of byNameLength) {
+    const normName = normalize(lot.name);
+    const shortName = normName.replace(/^bai do xe\s+|^bai\s+/, "").trim();
+    if (normName && normText.includes(normName)) return lot;
+    if (shortName.length >= 4 && normText.includes(shortName)) return lot;
+  }
+
+  // 2. Khớp theo địa chỉ / từ khóa đặc trưng của bãi
+  for (const lot of activeLots) {
+    const normAddr = normalize(lot.address || "");
+    const streetPart = normAddr.split(",")[0]?.trim();
+    if (streetPart && streetPart.length >= 5 && normText.includes(streetPart)) {
+      return lot;
+    }
+  }
+
+  // 3. Từ khóa địa danh phổ biến (tương thích ngược với 3 bãi mặc định)
+  if (normText.includes("cau rong") || normText.includes("tran hung dao")) {
+    return resolveLotFromList("cau-rong", activeLots);
+  }
+  if (normText.includes("hai chau") || normText.includes("le duan")) {
+    return resolveLotFromList("hai-chau-a", activeLots);
+  }
+  if (normText.includes("san bay") || normText.includes("ga t1")) {
+    return resolveLotFromList("san-bay-t1", activeLots);
+  }
+
+  return undefined;
+}
 
 export async function POST(req: Request) {
+  let message = "";
+  let userLocation: { latitude: number; longitude: number } | undefined;
+  let activeLots: Lot[] = mockLots;
+
   try {
     const body = await req.json();
-    const message = body.message || "";
-    const userLocation = body.userLocation as { latitude: number; longitude: number } | undefined;
+    message = body.message || "";
+    userLocation = body.userLocation as { latitude: number; longitude: number } | undefined;
 
     if (!message.trim()) {
       return NextResponse.json({ error: "Message is required" }, { status: 400 });
     }
 
+    const normMsg = normalize(message);
+    const asksNearby = /gan nhat|gan toi|gan day|quanh day|gan minh|gan cho|o gan|vi tri hien tai|vi tri cua toi|tim bai.*gan/.test(normMsg);
+    const hasNamedPlace = /hai chau|le duan|cau rong|son tra|tran hung dao|san bay|ga t1|cho con|thanh khe|ngu hanh son|lien chieu|vincom|song han|my khe/.test(normMsg);
+
+    // Chưa bật GPS mà hỏi bãi gần nhất / gần tôi (không nêu địa danh cụ thể) -> chỉ nhắc bật GPS, không gợi ý bãi
+    if (!userLocation && asksNearby && !hasNamedPlace) {
+      return NextResponse.json({
+        text: "Bạn chưa bật định vị GPS nên mình chưa xác định được vị trí hiện tại của bạn. Vui lòng bật GPS (bấm biểu tượng 📍 trên thanh chat) để mình tìm bãi đỗ xe gần bạn nhất nhé!",
+        cards: [],
+        chips: [],
+        isFallback: false,
+      });
+    }
+
+    // Lấy dữ liệu bãi xe và số chỗ trống thời gian thực từ Backend PostgreSQL (/api/lots)
+    const liveLots = await getLotsApi();
+    if (liveLots.length > 0) {
+      activeLots = liveLots;
+    }
+
     const apiKey = process.env.GEMINI_API_KEY;
 
-    // Nếu chưa cấu hình GEMINI_API_KEY, chuyển sang fallback bot có sẵn
+    // Nếu chưa cấu hình GEMINI_API_KEY, chuyển sang fallback bot dùng dữ liệu thực tế từ DB
     if (!apiKey || apiKey === "YOUR_GEMINI_API_KEY_HERE") {
-      const fallback = getFallbackResponse(message, userLocation);
+      const fallback = getFallbackResponse(message, userLocation, activeLots);
       return NextResponse.json({
         ...fallback,
         isFallback: true,
@@ -25,11 +117,12 @@ export async function POST(req: Request) {
     }
 
     // Danh sách dữ liệu các bãi xe thực tế kèm khoảng cách nếu có GPS
-    let lotsSummary = lots.map((l) => {
+    const lotsSummary = activeLots.map((l) => {
       let distanceKm: number | null = null;
       if (userLocation && typeof userLocation.latitude === "number" && typeof userLocation.longitude === "number") {
         distanceKm = calculateDistance(userLocation.latitude, userLocation.longitude, l.latitude, l.longitude);
       }
+      const activeRate = getCurrentLotRate(l.id, l.price);
       return {
         id: l.id,
         name: l.name,
@@ -39,7 +132,9 @@ export async function POST(req: Request) {
         longitude: l.longitude,
         distanceKm: distanceKm !== null ? `${distanceKm} km` : "Chưa có GPS",
         distanceValue: distanceKm ?? 9999,
-        pricePerHour: l.price,
+        pricePerHour: activeRate.rate,
+        pricingTierLabel: activeRate.label,
+        basePricePerHour: l.price,
         totalSlots: l.total,
         availableSlots: l.available.total,
         slotsByType: {
@@ -55,6 +150,9 @@ export async function POST(req: Request) {
       lotsSummary.sort((a, b) => a.distanceValue - b.distanceValue);
     }
 
+    const lotIdGuide = lotsSummary.map((l) => `- "${l.name}" -> "lotId" BẮT BUỘC là "${l.id}"`).join("\n");
+    const validLotIdsList = lotsSummary.map((l) => `'${l.id}'`).join(", ");
+
     const locationContext = userLocation
       ? `Người dùng ĐÃ BẬT ĐỊNH VỊ GPS: Tọa độ (${userLocation.latitude.toFixed(5)}, ${userLocation.longitude.toFixed(5)}).
 Khoảng cách thực tế từ vị trí người dùng đến các bãi xe (đã sắp xếp từ gần đến xa):
@@ -64,9 +162,9 @@ QUY TẮC BẮT BUỘC KHI CÓ GPS:
 - Khi người dùng hỏi bãi nào gần nhất, gần tôi, hoặc cần tìm bãi đỗ: BẮT BUỘC ưu tiên bãi có khoảng cách gần nhất (khoảng cách nhỏ nhất).
 - Trong câu trả lời (text) và lý do (reason), PHẢI nêu rõ khoảng cách cụ thể (ví dụ: "cách bạn khoảng ${lotsSummary[0]?.distanceKm || 'gần bạn'}") để người dùng dễ hình dung.`
       : `Người dùng CHƯA bật GPS.
-QUY TẮC KHI CHƯA CÓ GPS:
-- Nếu trong câu hỏi người dùng có nhắc đến địa danh (ví dụ: Cầu Rồng, Lê Duẩn, Sân bay, Chợ Cồn, Sơn Trà, Hải Châu...), hãy phân tích địa danh đó và gợi ý bãi xe nằm gần hoặc cùng khu vực với địa danh đó nhất.
-- Nếu người dùng hỏi chung chung "bãi nào gần nhất", hãy trả lời và lịch sự gợi ý người dùng bấm nút Định vị 📍 trên thanh chat hoặc cho biết địa điểm hiện tại để tìm bãi sát nhất.`;
+QUY TẮC BẮT BUỘC KHI CHƯA CÓ GPS:
+- Nếu trong câu hỏi người dùng có nhắc đến địa danh cụ thể (ví dụ: Cầu Rồng, Lê Duẩn, Sân bay, Chợ Cồn, Sơn Trà, Hải Châu...), hãy phân tích địa danh đó và gợi ý bãi xe gần địa danh đó.
+- Nếu người dùng hỏi bãi gần nhất / gần tôi / tìm bãi đỗ mà KHÔNG nêu địa danh cụ thể: TUYỆT ĐỐI KHÔNG gợi ý bất kỳ bãi xe nào, KHÔNG nhắc tên bãi xe nào và BẮT BUỘC trả về "cards": []. Chỉ trả lời ngắn gọn rằng bạn chưa bật GPS, vui lòng bật GPS (bấm biểu tượng 📍 trên thanh chat) để AI tìm bãi đỗ gần nhất.`;
 
     const systemInstruction = `
 Bạn là trợ lý AI thông minh của nền tảng đỗ xe thông minh "EZ-Space" (Đà Nẵng).
@@ -80,21 +178,26 @@ ${JSON.stringify(lotsSummary, null, 2)}
 
 Chính sách & Quy định EZ-Space:
 - Đặt cọc: 50.000 ₫ để giữ chỗ trong 10 phút.
-- Thời hạn đến bãi: Có 20 phút kể từ lúc thanh toán cọc thành công để đến bãi và quét QR vào cổng. Quá 20 phút sẽ tự động hủy và mất cọc.
+- Thời hạn đến bãi: Có thể quét QR từ 20 phút trước đến 20 phút sau giờ vào đã đặt, nếu ô đỗ đã sẵn sàng. Quá hạn chưa check-in sẽ bị hủy lượt đặt và mất cọc.
 - Hoàn cọc: Hoàn 100% tiền cọc nếu người dùng chủ động hủy giữ chỗ trong vòng 5 phút đầu tiên.
 - Loại xe hỗ trợ: Sedan, SUV, Xe điện (EV - có trụ sạc).
+
+QUY TẮC ĐỒNG BỘ TUYỆT ĐỐI GIỮA TEXT VÀ CARDS:
+- Bãi xe được nhắc tên, địa chỉ, khoảng cách, số chỗ trống và giá tiền trong "text" BẮT BUỘC phải khớp 100% với "lotId" trong mảng "cards", dùng đúng "availableSlots" và "pricePerHour" theo thời gian thực trong dữ liệu!
+${lotIdGuide}
+- TUYỆT ĐỐI KHÔNG ĐƯỢC: Nói một bãi trong "text" mà lại trả về card của bãi khác.
 
 YÊU CẦU ĐỊNH DẠNG TRẢ VỀ:
 - CHỈ GỢI Ý ĐÚNG 1 BÃI XE PHÙ HỢP NHẤT. Tuyệt đối KHÔNG trả về nhiều bãi trùng lặp.
 - Mảng "cards" CHỈ CHỨA TỐI ĐA 1 PHẦN TỬ DUY NHẤT của bãi tốt nhất (hoặc mảng rỗng [] nếu chỉ chào hỏi hoặc hỏi chính sách chung).
-- "lotId" BẮT BUỘC phải là chính xác một trong 3 id: 'hai-chau-a', 'cau-rong', 'san-bay-t1'.
+- "lotId" BẮT BUỘC phải là chính xác một trong các id sau: ${validLotIdsList}.
 
 BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau (tuyệt đối không bọc trong thẻ markdown codeblock):
 {
   "text": "Câu trả lời thân thiện, lịch sự, ngắn gọn và hữu ích bằng tiếng Việt",
   "cards": [
     {
-      "lotId": "chính xác một trong ba id: 'hai-chau-a', 'cau-rong', 'san-bay-t1'",
+      "lotId": "chính xác một trong các id: ${validLotIdsList}",
       "reason": "Lý do gợi ý bãi tốt nhất này kèm khoảng cách nếu có (ngắn gọn trong 1 câu)",
       "tab": "Tất cả"
     }
@@ -135,28 +238,37 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
       const cleanJson = responseText.replace(/```json/g, "").replace(/```/g, "").trim();
       const parsed = JSON.parse(cleanJson);
 
-      const validLotIds = ["hai-chau-a", "cau-rong", "san-bay-t1"];
       const rawCards = Array.isArray(parsed.cards) ? parsed.cards : [];
       const finalCards: any[] = [];
       const seen = new Set<string>();
 
+      // Phân tích text trả về để xác định bãi xe được AI nhắc đến trực tiếp từ dữ liệu DB
+      const textMentionedLot = detectMentionedLot(parsed.text || "", activeLots);
+
       for (const card of rawCards) {
-        let lotId = card.lotId;
-        if (!validLotIds.includes(lotId)) {
-          const match = lots.find(
-            (l) =>
-              l.id === lotId ||
-              l.name.toLowerCase().includes(String(lotId || "").toLowerCase()) ||
-              String(card.reason || "").toLowerCase().includes(l.name.toLowerCase())
-          );
-          lotId = match ? match.id : "cau-rong";
+        let resolvedLot = textMentionedLot || resolveLotFromList(card.lotId, activeLots);
+        if (!resolvedLot && card.reason) {
+          resolvedLot = detectMentionedLot(String(card.reason), activeLots);
         }
-        if (!seen.has(lotId)) {
+        const lotId =
+          resolvedLot?.id ||
+          (userLocation && lotsSummary[0] ? lotsSummary[0].id : activeLots[0]?.id);
+
+        if (lotId && !seen.has(lotId)) {
           seen.add(lotId);
           finalCards.push({ ...card, lotId });
         }
         // ONLY 1 best lot card as requested
         if (finalCards.length >= 1) break;
+      }
+
+      // Nếu text có nhắc tới 1 bãi xe cụ thể mà cards lại chưa có card nào, tự động bổ sung card cho đúng bãi đó
+      if (textMentionedLot && finalCards.length === 0) {
+        finalCards.push({
+          lotId: textMentionedLot.id,
+          reason: `${textMentionedLot.name} phù hợp nhất với vị trí và yêu cầu của bạn.`,
+          tab: "Tất cả",
+        });
       }
 
       return NextResponse.json({
@@ -175,7 +287,7 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
     }
   } catch (error: any) {
     console.error("Gemini API Error:", error?.message || error);
-    const fallback = getFallbackResponse("");
+    const fallback = getFallbackResponse(message, userLocation, activeLots);
     return NextResponse.json({
       ...fallback,
       isFallback: true,

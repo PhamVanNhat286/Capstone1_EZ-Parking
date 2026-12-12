@@ -31,6 +31,7 @@ import {
   Clock,
 } from "lucide-react";
 import { loginApi, registerApi, sendOtpApi, verifyOtpApi, checkExistsApi, resetPasswordApi } from "@/lib/api";
+import { setAuthCookies } from "@/lib/authCookies";
 import { useStore } from "@/store";
 
 export default function AuthPage() {
@@ -261,28 +262,28 @@ export default function AuthPage() {
       if (res.success && res.data) {
         if (typeof window !== "undefined") {
           localStorage.setItem("ezspace_token", res.data.token);
-          // Set cookie cho Edge Middleware đọc được (không cần httpOnly)
-          const cookieExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toUTCString();
-          document.cookie = `ezspace_token=${res.data.token}; path=/; expires=${cookieExpiry}; SameSite=Strict`;
-          document.cookie = `ezspace_role=${res.data.user?.role || "customer"}; path=/; expires=${cookieExpiry}; SameSite=Strict`;
+          // Set cookie cho Proxy đọc được (không cần httpOnly)
+          setAuthCookies(res.data.token, res.data.user?.role || "customer");
 
           // Kích hoạt hỏi quyền vị trí từ trình duyệt ngay trong thao tác đăng nhập
           if ("geolocation" in navigator) {
             navigator.geolocation.getCurrentPosition(
               (pos) => {
                 try {
-                  sessionStorage.setItem(
-                    "ez_gps_coords",
-                    JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude })
-                  );
+                  const coordsStr = JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+                  sessionStorage.setItem("ez_gps_coords", coordsStr);
                   sessionStorage.setItem("ez_gps_status", "active");
-                } catch {}
+                  localStorage.setItem("ez_gps_coords", coordsStr);
+                  localStorage.setItem("ez_gps_status", "active");
+                } catch { }
               },
               () => {
                 try {
                   sessionStorage.setItem("ez_gps_status", "denied");
                   sessionStorage.removeItem("ez_gps_coords");
-                } catch {}
+                  localStorage.setItem("ez_gps_status", "denied");
+                  localStorage.removeItem("ez_gps_coords");
+                } catch { }
               },
               { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
             );
@@ -291,14 +292,14 @@ export default function AuthPage() {
         const userRole = res.data.user?.role || "customer";
         const userVehicles = Array.isArray(res.data.vehicles)
           ? res.data.vehicles.map((v: any) => ({
-              id: String(v.id),
-              name: v.vehicle_name || v.license_plate,
-              plate: v.license_plate,
-              type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
-            }))
+            id: String(v.id),
+            name: v.vehicle_name || v.license_plate,
+            plate: v.license_plate,
+            type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
+          }))
           : [];
         setStatus("success");
-        setSuccessMsg("Đăng nhập thành công! Đang chuyển hướng...");
+        setSuccessMsg("Đăng nhập thành công!");
         let redirectTo = "/kham-pha";
         if (typeof window !== "undefined") {
           const from = new URLSearchParams(window.location.search).get("from");
@@ -325,15 +326,18 @@ export default function AuthPage() {
         }, 1200);
       } else {
         setStatus("idle");
-        const errMsg = res.message || "Tài khoản hoặc mật khẩu không chính xác";
+        const errMsg =
+          typeof res?.message === "string"
+            ? res.message
+            : typeof res?.message?.message === "string"
+              ? res.message.message
+              : "Tài khoản hoặc mật khẩu không chính xác";
         setErrors({ general: errMsg });
-        addToast(errMsg, "error");
       }
     } catch {
       setStatus("idle");
       const netErrMsg = "Không thể kết nối đến máy chủ Backend (vui lòng kiểm tra API)";
       setErrors({ general: netErrMsg });
-      addToast(netErrMsg, "error");
     }
   };
 
@@ -429,14 +433,14 @@ export default function AuthPage() {
             (v.vehicleType === "suv"
               ? "SUV gầm cao"
               : v.vehicleType === "ev"
-              ? "Xe điện"
-              : "Sedan cá nhân"),
+                ? "Xe điện"
+                : "Sedan cá nhân"),
           vehicle_type:
             v.vehicleType === "suv"
               ? "SUV"
               : v.vehicleType === "ev"
-              ? "EV"
-              : "Sedan",
+                ? "EV"
+                : "Sedan",
         });
       }
     }
@@ -468,43 +472,40 @@ export default function AuthPage() {
 
       if (typeof window !== "undefined" && res.data?.token) {
         localStorage.setItem("ezspace_token", res.data.token);
-        // Set cookie cho Edge Middleware
-        const cookieExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toUTCString();
-        document.cookie = `ezspace_token=${res.data.token}; path=/; expires=${cookieExpiry}; SameSite=Strict`;
-        document.cookie = `ezspace_role=${res.data.user?.role || "customer"}; path=/; expires=${cookieExpiry}; SameSite=Strict`;
+        // Set cookie cho Proxy
+        setAuthCookies(res.data.token, res.data.user?.role || "customer");
       }
 
       const returnedVehicles = Array.isArray(res.data?.vehicles)
         ? res.data.vehicles.map((v: any) => ({
-            id: String(v.id),
-            name: v.vehicle_name || v.license_plate,
-            plate: v.license_plate,
-            type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
-          }))
+          id: String(v.id),
+          name: v.vehicle_name || v.license_plate,
+          plate: v.license_plate,
+          type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
+        }))
         : formattedVehicles.map((v, i) => ({
-            id: `veh-${Date.now()}-${i}`,
-            name: v.vehicle_name || v.license_plate,
-            plate: v.license_plate,
-            type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
-          }));
-
-      if (res.data?.user && res.data?.token) {
-        login({
-          id: res.data.user.id,
-          name: res.data.user.full_name || regData.fullName,
-          email: res.data.user.email || regData.email,
-          phone: res.data.user.phone || regData.phone,
-          role: res.data.user.role || "customer",
-          token: res.data.token,
-          vehicles: returnedVehicles,
-          avatar: res.data.user.avatar_url || "",
-        });
-      }
+          id: `veh-${Date.now()}-${i}`,
+          name: v.vehicle_name || v.license_plate,
+          plate: v.license_plate,
+          type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
+        }));
 
       setStatus("success");
-      setSuccessMsg("Đăng ký thành công! Đang chuyển hướng vào ứng dụng...");
+      setSuccessMsg("Đăng ký thành công!");
 
       setTimeout(() => {
+        if (res.data?.user && res.data?.token) {
+          login({
+            id: res.data.user.id,
+            name: res.data.user.full_name || regData.fullName,
+            email: res.data.user.email || regData.email,
+            phone: res.data.user.phone || regData.phone,
+            role: res.data.user.role || "customer",
+            token: res.data.token,
+            vehicles: returnedVehicles,
+            avatar: res.data.user.avatar_url || "",
+          });
+        }
         setStatus("idle");
         router.push("/kham-pha");
       }, 1200);
@@ -514,26 +515,6 @@ export default function AuthPage() {
       setErrors({ general: netErrMsg });
       addToast(netErrMsg, "error");
     }
-  };
-
-  // Social login mock
-  const handleSocialLogin = (provider: string) => {
-    setStatus("loading");
-    setTimeout(() => {
-      login({
-        name: `Tài khoản ${provider}`,
-        email: `driver_${provider.toLowerCase()}@ezspace.vn`,
-        phone: "0905999888",
-        role: "customer",
-        token: `token-${provider.toLowerCase()}`,
-      });
-      setStatus("success");
-      setSuccessMsg(`Đăng nhập qua ${provider} thành công!`);
-      setTimeout(() => {
-        setStatus("idle");
-        router.push("/kham-pha");
-      }, 1000);
-    }, 1000);
   };
 
   // Forgot Password Strength calculation
@@ -668,47 +649,41 @@ export default function AuthPage() {
 
   return (
     <div
-      className={`min-h-full w-full flex items-center justify-center p-0 select-none font-sans overflow-x-hidden antialiased transition-colors duration-500 ${
-        isDark
-          ? "bg-slate-950 text-slate-100"
-          : "bg-gradient-to-b from-[#FFFFFF] via-[#F8FAFC] to-[#F1F5F9] text-slate-800"
-      }`}
+      className={`h-full min-h-full w-full flex flex-col p-0 select-none font-sans overflow-hidden antialiased transition-colors duration-500 ${isDark
+        ? "bg-slate-950 text-slate-100"
+        : "bg-gradient-to-b from-[#FFFFFF] via-[#F8FAFC] to-[#F1F5F9] text-slate-800"
+        }`}
     >
       {/* PHONE FRAME CONTAINER */}
       <div
-        className={`relative w-full min-h-full flex flex-col flex-1 transition-colors duration-500 ${
-          isDark
-            ? "bg-gradient-to-b from-navy-950 via-[#0C1427] to-[#080D1A] text-slate-100"
-            : "bg-gradient-to-b from-[#FFFFFF] via-[#F8FAFC] to-[#F1F5F9] text-slate-800"
-        }`}
+        className={`relative w-full h-full min-h-full flex flex-col flex-1 overflow-hidden transition-colors duration-500 ${isDark
+          ? "bg-gradient-to-b from-navy-950 via-[#0C1427] to-[#080D1A] text-slate-100"
+          : "bg-gradient-to-b from-[#FFFFFF] via-[#F8FAFC] to-[#F1F5F9] text-slate-800"
+          }`}
       >
 
         {/* FLOATING AMBIENT GLOW BLOBS */}
         <div
-          className={`absolute -top-16 -left-16 w-56 h-56 rounded-full blur-3xl pointer-events-none ${
-            isDark ? "bg-blue-600/20" : "bg-sky-200/50"
-          }`}
+          className={`absolute top-8 -left-16 w-56 h-56 rounded-full blur-3xl pointer-events-none ${isDark ? "bg-blue-600/20" : "bg-sky-200/50"
+            }`}
         ></div>
         <div
-          className={`absolute top-44 -right-20 w-64 h-64 rounded-full blur-3xl pointer-events-none ${
-            isDark ? "bg-indigo-600/20" : "bg-blue-200/40"
-          }`}
+          className={`absolute top-44 -right-20 w-64 h-64 rounded-full blur-3xl pointer-events-none ${isDark ? "bg-indigo-600/20" : "bg-blue-200/40"
+            }`}
         ></div>
         <div
-          className={`absolute bottom-10 left-10 w-48 h-48 rounded-full blur-3xl pointer-events-none ${
-            isDark ? "bg-emerald-500/10" : "bg-emerald-200/40"
-          }`}
+          className={`absolute bottom-10 left-10 w-48 h-48 rounded-full blur-3xl pointer-events-none ${isDark ? "bg-emerald-500/10" : "bg-emerald-200/40"
+            }`}
         ></div>
 
         {/* APP HEADER */}
-        <div className="relative pt-4 px-6 flex items-center justify-between z-20">
+        <div className="relative pt-1.5 px-6 shrink-0 flex items-center justify-between z-20">
           {/* Logo Badge */}
           <div className="flex items-center gap-2.5">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 via-blue-500 to-sky-400 p-0.5 shadow-md shadow-blue-500/20 flex items-center justify-center">
               <div
-                className={`w-full h-full rounded-[14px] flex items-center justify-center backdrop-blur-sm ${
-                  isDark ? "bg-navy-950/80" : "bg-white"
-                }`}
+                className={`w-full h-full rounded-[14px] flex items-center justify-center backdrop-blur-sm ${isDark ? "bg-navy-950/80" : "bg-white"
+                  }`}
               >
                 <span className="font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-sky-500 text-xl tracking-tighter">
                   P
@@ -725,9 +700,8 @@ export default function AuthPage() {
                 </span>
               </div>
               <p
-                className={`text-[10px] leading-none ${
-                  isDark ? "text-slate-400" : "text-slate-500"
-                }`}
+                className={`text-[10px] leading-none ${isDark ? "text-slate-400" : "text-slate-500"
+                  }`}
               >
                 Đỗ xe thông minh, không lo hết chỗ
               </p>
@@ -738,11 +712,10 @@ export default function AuthPage() {
 
         {/* HERO SECTION: INTERACTIVE 2D PARKING SIMULATION */}
         <div
-          className={`relative mx-6 mt-3 mb-2 rounded-2xl overflow-hidden border p-3 z-10 transition-all ${
-            isDark
-              ? "border-slate-700/40 bg-slate-900/60 shadow-inner"
-              : "border-slate-200/80 bg-white/90 shadow-sm backdrop-blur-md"
-          }`}
+          className={`relative mx-6 mt-3 mb-2 shrink-0 rounded-2xl overflow-hidden border p-2.5 z-10 transition-all ${isDark
+            ? "border-slate-700/40 bg-slate-900/60 shadow-inner"
+            : "border-slate-200/80 bg-white/90 shadow-sm backdrop-blur-md"
+            }`}
         >
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5">
@@ -751,32 +724,28 @@ export default function AuthPage() {
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-600"></span>
               </span>
               <span
-                className={`text-[11px] font-semibold ${
-                  isDark ? "text-slate-300" : "text-slate-800"
-                }`}
+                className={`text-[11px] font-semibold ${isDark ? "text-slate-300" : "text-slate-800"
+                  }`}
               >
                 Bãi đỗ số 1 - Tầng B1
               </span>
             </div>
             <div className="flex items-center gap-2 text-[10px]">
               <span
-                className={`flex items-center gap-1 font-semibold ${
-                  isDark ? "text-emerald-400" : "text-emerald-700"
-                }`}
+                className={`flex items-center gap-1 font-semibold ${isDark ? "text-emerald-400" : "text-emerald-700"
+                  }`}
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Trống
               </span>
               <span
-                className={`flex items-center gap-1 font-semibold ${
-                  isDark ? "text-amber-400" : "text-amber-700"
-                }`}
+                className={`flex items-center gap-1 font-semibold ${isDark ? "text-amber-400" : "text-amber-700"
+                  }`}
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>Giữ chỗ
               </span>
               <span
-                className={`flex items-center gap-1 font-semibold ${
-                  isDark ? "text-rose-400" : "text-rose-700"
-                }`}
+                className={`flex items-center gap-1 font-semibold ${isDark ? "text-rose-400" : "text-rose-700"
+                  }`}
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>Đầy
               </span>
@@ -785,55 +754,49 @@ export default function AuthPage() {
 
           {/* 2D Parking Grid Canvas Simulator */}
           <div
-            className={`relative w-full h-[76px] rounded-xl border p-2 overflow-hidden flex items-center justify-between transition-colors ${
-              isDark ? "bg-[#090d16] border-slate-800" : "bg-slate-50 border-slate-200"
-            }`}
+            className={`relative w-full h-[76px] rounded-xl border p-2 overflow-hidden flex items-center justify-between transition-colors ${isDark ? "bg-[#090d16] border-slate-800" : "bg-slate-50 border-slate-200"
+              }`}
           >
             {/* Lane markings */}
             <div
-              className={`absolute inset-x-2 top-1/2 -translate-y-1/2 h-0 border-b border-dashed pointer-events-none ${
-                isDark ? "border-slate-700/80" : "border-slate-300"
-              }`}
+              className={`absolute inset-x-2 top-1/2 -translate-y-1/2 h-0 border-b border-dashed pointer-events-none ${isDark ? "border-slate-700/80" : "border-slate-300"
+                }`}
             ></div>
 
             {/* Parking slots Row A (Left) */}
             <div className="flex flex-col gap-1.5 z-10">
               <div className="flex items-center gap-1.5">
                 <div
-                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${
-                    isDark
-                      ? "border-emerald-500/80 bg-emerald-500/10 text-emerald-400 shadow-[0_0_8px_rgba(34,197,94,0.2)]"
-                      : "border-emerald-500 bg-emerald-50 text-emerald-700 shadow-sm"
-                  }`}
+                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${isDark
+                    ? "border-emerald-500/80 bg-emerald-500/10 text-emerald-400 shadow-[0_0_8px_rgba(34,197,94,0.2)]"
+                    : "border-emerald-500 bg-emerald-50 text-emerald-700 shadow-sm"
+                    }`}
                 >
                   A1
                 </div>
                 <div
-                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${
-                    isDark
-                      ? "border-rose-500/80 bg-rose-500/20 text-rose-400"
-                      : "border-rose-400 bg-rose-50 text-rose-600"
-                  }`}
+                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${isDark
+                    ? "border-rose-500/80 bg-rose-500/20 text-rose-400"
+                    : "border-rose-400 bg-rose-50 text-rose-600"
+                    }`}
                 >
                   A2
                 </div>
               </div>
               <div className="flex items-center gap-1.5">
                 <div
-                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold animate-pulse-subtle ${
-                    isDark
-                      ? "border-amber-400/80 bg-amber-400/15 text-amber-300"
-                      : "border-amber-400 bg-amber-50 text-amber-700"
-                  }`}
+                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold animate-pulse-subtle ${isDark
+                    ? "border-amber-400/80 bg-amber-400/15 text-amber-300"
+                    : "border-amber-400 bg-amber-50 text-amber-700"
+                    }`}
                 >
                   A3
                 </div>
                 <div
-                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${
-                    isDark
-                      ? "border-emerald-500/80 bg-emerald-500/10 text-emerald-400"
-                      : "border-emerald-500 bg-emerald-50 text-emerald-700 shadow-sm"
-                  }`}
+                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${isDark
+                    ? "border-emerald-500/80 bg-emerald-500/10 text-emerald-400"
+                    : "border-emerald-500 bg-emerald-50 text-emerald-700 shadow-sm"
+                    }`}
                 >
                   A4
                 </div>
@@ -844,19 +807,17 @@ export default function AuthPage() {
             <div className="flex flex-col gap-1.5 z-10">
               <div className="flex items-center gap-1.5">
                 <div
-                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${
-                    isDark
-                      ? "border-rose-500/80 bg-rose-500/20 text-rose-400"
-                      : "border-rose-400 bg-rose-50 text-rose-600"
-                  }`}
+                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${isDark
+                    ? "border-rose-500/80 bg-rose-500/20 text-rose-400"
+                    : "border-rose-400 bg-rose-50 text-rose-600"
+                    }`}
                 >
                   B1
                 </div>
                 {/* DYNAMIC OCCUPIED SPOT */}
                 <div
-                  className={`w-10 h-6 rounded-md border animate-spot-occupy flex items-center justify-center text-[10px] font-bold relative transition-colors duration-300 ${
-                    !isDark ? "shadow-sm" : ""
-                  }`}
+                  className={`w-10 h-6 rounded-md border animate-spot-occupy flex items-center justify-center text-[10px] font-bold relative transition-colors duration-300 ${!isDark ? "shadow-sm" : ""
+                    }`}
                 >
                   <span>B2</span>
                   <span className="absolute -top-1 -right-1 flex h-1.5 w-1.5">
@@ -867,20 +828,18 @@ export default function AuthPage() {
               </div>
               <div className="flex items-center gap-1.5">
                 <div
-                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${
-                    isDark
-                      ? "border-emerald-500/80 bg-emerald-500/10 text-emerald-400"
-                      : "border-emerald-500 bg-emerald-50 text-emerald-700 shadow-sm"
-                  }`}
+                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${isDark
+                    ? "border-emerald-500/80 bg-emerald-500/10 text-emerald-400"
+                    : "border-emerald-500 bg-emerald-50 text-emerald-700 shadow-sm"
+                    }`}
                 >
                   B3
                 </div>
                 <div
-                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${
-                    isDark
-                      ? "border-amber-400/80 bg-amber-400/15 text-amber-300"
-                      : "border-amber-400 bg-amber-50 text-amber-700"
-                  }`}
+                  className={`w-10 h-6 rounded-md border flex items-center justify-center text-[10px] font-bold ${isDark
+                    ? "border-amber-400/80 bg-amber-400/15 text-amber-300"
+                    : "border-amber-400 bg-amber-50 text-amber-700"
+                    }`}
                 >
                   B4
                 </div>
@@ -888,7 +847,7 @@ export default function AuthPage() {
             </div>
 
             {/* ANIMATED CAR TRAVELLING INTO SPOT */}
-            <div className="absolute top-0 left-0 animate-car-loop pointer-events-none z-20">
+            <div className="absolute top-0 right-[18px] animate-car-loop pointer-events-none z-20">
               <div className="w-5 h-3 bg-gradient-to-r from-blue-600 to-sky-500 rounded-sm shadow-[0_2px_8px_rgba(37,99,235,0.4)] flex items-center justify-between px-0.5 border border-white">
                 <div className="w-1 h-1.5 bg-amber-300 rounded-[1px]"></div>
                 <div className="w-1 h-1 bg-white/70 rounded-[1px]"></div>
@@ -905,11 +864,10 @@ export default function AuthPage() {
           {/* STATUS TOAST NOTIFICATION */}
           {status === "success" && (
             <div
-              className={`mb-3 p-3 rounded-2xl border text-xs flex items-center gap-2.5 animate-fade-slide ${
-                isDark
-                  ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
-                  : "bg-emerald-50 border-emerald-200 text-emerald-800 shadow-sm"
-              }`}
+              className={`mb-3 p-3 rounded-2xl border text-xs flex items-center gap-2.5 animate-fade-slide ${isDark
+                ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+                : "bg-emerald-50 border-emerald-200 text-emerald-800 shadow-sm"
+                }`}
             >
               <div className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <Check size={14} />
@@ -921,11 +879,10 @@ export default function AuthPage() {
           {/* GENERAL ERROR BANNER */}
           {errors.general && (
             <div
-              className={`mb-3 p-3 rounded-2xl border text-xs flex items-start gap-2.5 animate-fade-slide ${
-                isDark
-                  ? "bg-rose-500/20 border-rose-500/40 text-rose-300"
-                  : "bg-rose-50 border-rose-200 text-rose-800 shadow-sm"
-              }`}
+              className={`mb-3 p-3 rounded-2xl border text-xs flex items-start gap-2.5 animate-fade-slide ${isDark
+                ? "bg-rose-500/20 border-rose-500/40 text-rose-300"
+                : "bg-rose-50 border-rose-200 text-rose-800 shadow-sm"
+                }`}
             >
               <div className="w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-sm mt-0.5">
                 <Info size={13} />
@@ -936,34 +893,30 @@ export default function AuthPage() {
 
           {/* ==================== VIEW 1: LOGIN ==================== */}
           {view === "login" && (
-            <div className="flex-1 flex flex-col justify-between animate-fade-slide min-h-full">
-              {/* TOP GROUP: WELCOME & INPUT FORM */}
-              <div className="space-y-4">
-                {/* Header text */}
-                <div>
-                  <h2
-                    className={`text-xl font-extrabold tracking-tight ${
-                      isDark ? "text-white" : "text-slate-900"
+            <div className="animate-fade-slide">
+              {/* Header text */}
+              <div className="mb-5">
+                <h2
+                  className={`text-xl font-extrabold tracking-tight ${isDark ? "text-white" : "text-slate-900"
                     }`}
-                  >
-                    Chào mừng trở lại! 👋
-                  </h2>
-                  <p
-                    className={`text-xs mt-1 ${
-                      isDark ? "text-slate-400" : "text-slate-500"
+                >
+                  Chào mừng trở lại! 👋
+                </h2>
+                <p
+                  className={`text-xs mt-1.5 ${isDark ? "text-slate-400" : "text-slate-500"
                     }`}
-                  >
-                    Đăng nhập để đặt chỗ nhanh và mở khóa barie tự động
-                  </p>
-                </div>
+                >
+                  Đăng nhập để đặt chỗ nhanh và mở khóa barie tự động
+                </p>
+              </div>
 
-                <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <form onSubmit={handleLoginSubmit}>
+                <div className="space-y-5">
                   {/* Email / Phone Field */}
                   <div>
                     <label
-                      className={`block text-xs font-semibold mb-1.5 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-xs font-semibold mb-2 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Email hoặc Số điện thoại
                     </label>
@@ -977,16 +930,14 @@ export default function AuthPage() {
                         onChange={(e) =>
                           setLoginData({ ...loginData, account: e.target.value })
                         }
-                        placeholder="Nhập email hoặc sđt"
-                        className={`w-full pl-10 pr-3.5 py-3.5 rounded-2xl text-xs border transition-all outline-none ${
-                          errors.account
-                            ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
-                            : ""
-                        } ${
-                          isDark
+                        placeholder="Nhập Email hoặc SĐT"
+                        className={`w-full pl-10 pr-3.5 py-3.5 rounded-2xl text-xs border transition-all outline-none ${errors.account
+                          ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
+                          : ""
+                          } ${isDark
                             ? "bg-slate-900/90 border-slate-700/80 text-white placeholder-slate-500 focus:border-blue-500 focus:bg-slate-900"
                             : "bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                     </div>
                     {errors.account && (
@@ -998,11 +949,10 @@ export default function AuthPage() {
 
                   {/* Password Field */}
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
+                    <div className="flex items-center justify-between mb-2">
                       <label
-                        className={`text-xs font-semibold ${
-                          isDark ? "text-slate-300" : "text-slate-700"
-                        }`}
+                        className={`text-xs font-semibold ${isDark ? "text-slate-300" : "text-slate-700"
+                          }`}
                       >
                         Mật khẩu
                       </label>
@@ -1035,16 +985,14 @@ export default function AuthPage() {
                         onChange={(e) =>
                           setLoginData({ ...loginData, password: e.target.value })
                         }
-                        placeholder="Nhập Mật khẩu"
-                        className={`w-full pl-10 pr-10 py-3.5 rounded-2xl text-xs border transition-all outline-none ${
-                          errors.password
-                            ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
-                            : ""
-                        } ${
-                          isDark
+                        placeholder="Nhập mật khẩu"
+                        className={`w-full pl-10 pr-10 py-3.5 rounded-2xl text-xs border transition-all outline-none ${errors.password
+                          ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
+                          : ""
+                          } ${isDark
                             ? "bg-slate-900/90 border-slate-700/80 text-white placeholder-slate-500 focus:border-blue-500 focus:bg-slate-900"
                             : "bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                       <button
                         type="button"
@@ -1076,20 +1024,21 @@ export default function AuthPage() {
                         className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                       />
                       <span
-                        className={`text-xs ${
-                          isDark ? "text-slate-300" : "text-slate-600 font-medium"
-                        }`}
+                        className={`text-xs ${isDark ? "text-slate-300" : "text-slate-600 font-medium"
+                          }`}
                       >
-                        Ghi nhớ đăng nhập trên thiết bị này
+                        Ghi nhớ đăng nhập
                       </span>
                     </label>
                   </div>
+                </div>
 
-                  {/* Submit Button with Loading & Feedback */}
+                {/* Submit Button with Loading & Feedback */}
+                <div className="mt-8 space-y-5">
                   <button
                     type="submit"
                     disabled={status === "loading"}
-                    className="relative w-full min-h-[50px] rounded-2xl bg-gradient-to-r from-blue-600 via-blue-600 to-indigo-600 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 transition-all transform active:scale-95 hover:opacity-95 disabled:opacity-60 overflow-hidden cursor-pointer mt-1"
+                    className="relative w-full min-h-[50px] rounded-2xl bg-gradient-to-r from-blue-600 via-blue-600 to-indigo-600 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 transition-all transform active:scale-95 hover:opacity-95 disabled:opacity-60 overflow-hidden cursor-pointer"
                   >
                     {/* Shimmer sweep effect */}
                     <div className="absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-white/20 to-transparent"></div>
@@ -1111,107 +1060,29 @@ export default function AuthPage() {
                       </>
                     )}
                   </button>
-                </form>
-              </div>
 
-              {/* BOTTOM GROUP: SOCIAL LOGINS & REGISTER LINK */}
-              <div className="mt-6 pt-2 pb-1 space-y-3.5">
-                {/* Divider */}
-                <div className="relative flex py-1 items-center">
-                  <div
-                    className={`flex-grow border-t ${
-                      isDark ? "border-slate-800" : "border-slate-200"
-                    }`}
-                  ></div>
-                  <span
-                    className={`flex-shrink mx-3 text-[11px] uppercase tracking-wider font-semibold ${
-                      isDark ? "text-slate-500" : "text-slate-400"
-                    }`}
-                  >
-                    hoặc tiếp tục với
-                  </span>
-                  <div
-                    className={`flex-grow border-t ${
-                      isDark ? "border-slate-800" : "border-slate-200"
-                    }`}
-                  ></div>
-                </div>
-
-                {/* Social Login Buttons */}
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => handleSocialLogin("Google")}
-                    className={`min-h-[46px] px-3 py-2.5 rounded-2xl border flex items-center justify-center gap-2 text-xs font-semibold transition active:scale-95 cursor-pointer ${
-                      isDark
-                        ? "bg-slate-900/80 border-slate-700 text-slate-200 hover:bg-slate-800"
-                        : "bg-white border-slate-200 text-slate-800 hover:bg-slate-50 shadow-sm"
-                    }`}
-                  >
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                      <path
-                        fill="#4285F4"
-                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                      />
-                    </svg>
-                    Google
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSocialLogin("Apple")}
-                    className={`min-h-[46px] px-3 py-2.5 rounded-2xl border flex items-center justify-center gap-2 text-xs font-semibold transition active:scale-95 cursor-pointer ${
-                      isDark
-                        ? "bg-slate-900/80 border-slate-700 text-slate-200 hover:bg-slate-800"
-                        : "bg-white border-slate-200 text-slate-800 hover:bg-slate-50 shadow-sm"
-                    }`}
-                  >
-                    <svg
-                      className={`w-4 h-4 fill-current shrink-0 ${
-                        isDark ? "text-white" : "text-slate-900"
-                      }`}
-                      viewBox="0 0 170 170"
+                  {/* BOTTOM GROUP: REGISTER LINK */}
+                  <div className="text-center">
+                    <p
+                      className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600 font-medium"
+                        }`}
                     >
-                      <path d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.35.13-9.16-1.9-14.42-6.08-3.7-3.07-7.65-7.85-11.87-14.34-5.78-8.91-10.4-19.1-13.86-30.56-3.46-11.46-5.2-22.18-5.2-32.17 0-14.65 3.82-26.4 11.46-35.25 7.64-8.86 17.1-13.37 28.38-13.56 5.4 0 11.26 1.44 17.58 4.31 6.32 2.87 10.3 4.37 11.95 4.5 1.5.13 5.48-1.44 11.95-4.7 6.47-3.26 12.33-4.7 17.58-4.31 13.06 1.05 23.47 5.92 31.23 14.61-11.45 6.94-17.06 16.5-16.82 28.69.24 9.53 3.93 17.48 11.07 23.85 7.15 6.37 15.71 10.02 25.68 10.96-2.12 6.37-4.7 12.59-7.75 18.66zM119.22 31.84c0-7.39 2.68-14.18 8.04-20.36 5.37-6.18 11.94-9.98 19.72-11.41.35 1.3.52 2.55.52 3.75 0 7.39-2.77 14.3-8.31 20.73-5.54 6.43-12.34 10.15-20.4 11.16-.24-1.29-.36-2.58-.36-3.87z" />
-                    </svg>
-                    Apple
-                  </button>
+                      Chưa có tài khoản?{" "}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setView("register");
+                          setRegStep(1);
+                          setErrors({});
+                        }}
+                        className="text-blue-600 hover:text-blue-700 font-bold transition ml-1 underline decoration-blue-500/40 underline-offset-4 cursor-pointer"
+                      >
+                        Đăng ký ngay
+                      </button>
+                    </p>
+                  </div>
                 </div>
-
-                {/* Bottom Link to Register */}
-                <div className="pt-1 text-center">
-                  <p
-                    className={`text-xs ${
-                      isDark ? "text-slate-400" : "text-slate-600 font-medium"
-                    }`}
-                  >
-                    Chưa có tài khoản?{" "}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setView("register");
-                        setRegStep(1);
-                        setErrors({});
-                      }}
-                      className="text-blue-600 hover:text-blue-700 font-bold transition ml-1 underline decoration-blue-500/40 underline-offset-4 cursor-pointer"
-                    >
-                      Đăng ký ngay
-                    </button>
-                  </p>
-                </div>
-              </div>
+              </form>
             </div>
           )}
 
@@ -1223,26 +1094,24 @@ export default function AuthPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <h2
-                      className={`text-base font-extrabold tracking-tight ${
-                        isDark ? "text-white" : "text-slate-900"
-                      }`}
+                      className={`text-base font-extrabold tracking-tight ${isDark ? "text-white" : "text-slate-900"
+                        }`}
                     >
                       {regStep === 1
                         ? "Tạo tài khoản mới"
                         : regStep === 2
-                        ? "Xác thực tài khoản"
-                        : "Hồ sơ phương tiện"}
+                          ? "Xác thực tài khoản"
+                          : "Hồ sơ phương tiện"}
                     </h2>
                     <p
-                      className={`text-[11px] ${
-                        isDark ? "text-slate-400" : "text-slate-500"
-                      }`}
+                      className={`text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"
+                        }`}
                     >
                       {regStep === 1
                         ? "Bước 1: Họ tên, email, SĐT & mật khẩu"
                         : regStep === 2
-                        ? "Bước 2: Xác thực email qua mã OTP"
-                        : "Bước 3: Thông tin xe & hoàn tất"}
+                          ? "Bước 2: Xác thực email qua mã OTP"
+                          : "Bước 3: Thông tin xe & hoàn tất"}
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-100 text-blue-700 border border-blue-200 shrink-0">
@@ -1252,18 +1121,16 @@ export default function AuthPage() {
 
                 {/* Progress Indicator */}
                 <div
-                  className={`w-full rounded-full h-1.5 overflow-hidden flex ${
-                    isDark ? "bg-slate-800" : "bg-slate-200"
-                  }`}
+                  className={`w-full rounded-full h-1.5 overflow-hidden flex ${isDark ? "bg-slate-800" : "bg-slate-200"
+                    }`}
                 >
                   <div
-                    className={`h-full transition-all duration-300 ${
-                      regStep === 1
-                        ? "w-1/3 bg-blue-600"
-                        : regStep === 2
+                    className={`h-full transition-all duration-300 ${regStep === 1
+                      ? "w-1/3 bg-blue-600"
+                      : regStep === 2
                         ? "w-2/3 bg-blue-600"
                         : "w-full bg-gradient-to-r from-blue-600 to-emerald-500"
-                    }`}
+                      }`}
                   ></div>
                 </div>
               </div>
@@ -1277,9 +1144,8 @@ export default function AuthPage() {
                   {/* Full Name */}
                   <div>
                     <label
-                      className={`block text-[11px] font-semibold mb-1 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-[11px] font-semibold mb-1 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Họ và tên <span className="text-rose-500">*</span>
                     </label>
@@ -1295,13 +1161,11 @@ export default function AuthPage() {
                           if (errors.fullName) setErrors({ ...errors, fullName: "" });
                         }}
                         placeholder="Nguyễn Văn Minh"
-                        className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs border outline-none ${
-                          errors.fullName ? "border-rose-500" : ""
-                        } ${
-                          isDark
+                        className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs border outline-none ${errors.fullName ? "border-rose-500" : ""
+                          } ${isDark
                             ? "bg-slate-900/90 border-slate-700 text-white placeholder-slate-500"
                             : "bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-1 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                     </div>
                     {errors.fullName && (
@@ -1314,9 +1178,8 @@ export default function AuthPage() {
                   {/* Email */}
                   <div>
                     <label
-                      className={`block text-[11px] font-semibold mb-1 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-[11px] font-semibold mb-1 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Email <span className="text-rose-500">*</span>
                     </label>
@@ -1335,13 +1198,11 @@ export default function AuthPage() {
                           if (errors.email) setErrors({ ...errors, email: "" });
                         }}
                         placeholder="minh.nguyen@gmail.com"
-                        className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs border outline-none ${
-                          errors.email ? "border-rose-500" : ""
-                        } ${
-                          isDark
+                        className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs border outline-none ${errors.email ? "border-rose-500" : ""
+                          } ${isDark
                             ? "bg-slate-900/90 border-slate-700 text-white placeholder-slate-500"
                             : "bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-1 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                     </div>
                     {errors.email && (
@@ -1354,9 +1215,8 @@ export default function AuthPage() {
                   {/* Phone Number */}
                   <div>
                     <label
-                      className={`block text-[11px] font-semibold mb-1 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-[11px] font-semibold mb-1 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Số điện thoại <span className="text-rose-500">*</span>
                     </label>
@@ -1372,13 +1232,11 @@ export default function AuthPage() {
                           if (errors.phone) setErrors({ ...errors, phone: "" });
                         }}
                         placeholder="0905123456"
-                        className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs border outline-none ${
-                          errors.phone ? "border-rose-500" : ""
-                        } ${
-                          isDark
+                        className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs border outline-none ${errors.phone ? "border-rose-500" : ""
+                          } ${isDark
                             ? "bg-slate-900/90 border-slate-700 text-white placeholder-slate-500"
                             : "bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-1 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                     </div>
                     {errors.phone && (
@@ -1391,9 +1249,8 @@ export default function AuthPage() {
                   {/* Password Field */}
                   <div>
                     <label
-                      className={`block text-[11px] font-semibold mb-1 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-[11px] font-semibold mb-1 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Mật khẩu (tối thiểu 8 ký tự) <span className="text-rose-500">*</span>
                     </label>
@@ -1409,13 +1266,11 @@ export default function AuthPage() {
                           if (errors.password) setErrors({ ...errors, password: "" });
                         }}
                         placeholder="••••••••"
-                        className={`w-full pl-9 pr-10 py-2.5 rounded-xl text-xs border outline-none ${
-                          errors.password ? "border-rose-500" : ""
-                        } ${
-                          isDark
+                        className={`w-full pl-9 pr-10 py-2.5 rounded-xl text-xs border outline-none ${errors.password ? "border-rose-500" : ""
+                          } ${isDark
                             ? "bg-slate-900/90 border-slate-700 text-white placeholder-slate-500"
                             : "bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-1 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                       <button
                         type="button"
@@ -1430,9 +1285,8 @@ export default function AuthPage() {
                     {regData.password && (
                       <div className="mt-1.5 space-y-1">
                         <div
-                          className={`w-full rounded-full h-1 overflow-hidden ${
-                            isDark ? "bg-slate-800" : "bg-slate-200"
-                          }`}
+                          className={`w-full rounded-full h-1 overflow-hidden ${isDark ? "bg-slate-800" : "bg-slate-200"
+                            }`}
                         >
                           <div
                             className={`h-full ${passwordStrength.color} transition-all duration-300`}
@@ -1465,9 +1319,8 @@ export default function AuthPage() {
                   {/* Confirm Password */}
                   <div>
                     <label
-                      className={`block text-[11px] font-semibold mb-1 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-[11px] font-semibold mb-1 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Xác nhận mật khẩu <span className="text-rose-500">*</span>
                     </label>
@@ -1486,13 +1339,11 @@ export default function AuthPage() {
                           if (errors.confirmPassword) setErrors({ ...errors, confirmPassword: "" });
                         }}
                         placeholder="Nhập lại mật khẩu"
-                        className={`w-full pl-9 pr-10 py-2.5 rounded-xl text-xs border outline-none ${
-                          errors.confirmPassword ? "border-rose-500" : ""
-                        } ${
-                          isDark
+                        className={`w-full pl-9 pr-10 py-2.5 rounded-xl text-xs border outline-none ${errors.confirmPassword ? "border-rose-500" : ""
+                          } ${isDark
                             ? "bg-slate-900/90 border-slate-700 text-white placeholder-slate-500"
                             : "bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-1 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                       <button
                         type="button"
@@ -1531,9 +1382,8 @@ export default function AuthPage() {
                   {/* Link chuyển sang đăng nhập (chỉ hiển thị ở Bước 1) */}
                   <div className="pt-2 text-center">
                     <p
-                      className={`text-xs ${
-                        isDark ? "text-slate-400" : "text-slate-600 font-medium"
-                      }`}
+                      className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600 font-medium"
+                        }`}
                     >
                       Đã có tài khoản EZ-Space?{" "}
                       <button
@@ -1556,11 +1406,10 @@ export default function AuthPage() {
                 <div className="space-y-4 pt-1 animate-fade-slide">
                   {/* Email Destination Card */}
                   <div
-                    className={`p-3.5 rounded-2xl border text-xs flex items-start gap-3 ${
-                      isDark
-                        ? "bg-blue-500/10 border-blue-500/20 text-blue-200"
-                        : "bg-blue-50 border-blue-200 text-blue-900"
-                    }`}
+                    className={`p-3.5 rounded-2xl border text-xs flex items-start gap-3 ${isDark
+                      ? "bg-blue-500/10 border-blue-500/20 text-blue-200"
+                      : "bg-blue-50 border-blue-200 text-blue-900"
+                      }`}
                   >
                     <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-blue-500/30">
                       <Mail size={16} />
@@ -1578,9 +1427,8 @@ export default function AuthPage() {
                   {/* 6-Digit OTP Input */}
                   <div>
                     <label
-                      className={`block text-xs font-semibold mb-1.5 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-xs font-semibold mb-1.5 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Nhập mã xác thực OTP (6 chữ số)
                     </label>
@@ -1600,13 +1448,12 @@ export default function AuthPage() {
                           if (errors.otp) setErrors({ ...errors, otp: "" });
                         }}
                         placeholder="••••••"
-                        className={`w-full pl-11 pr-4 py-3 rounded-2xl text-center text-lg font-mono font-black tracking-[0.5em] border outline-none transition-all ${
-                          errors.otp
-                            ? "border-rose-500 bg-rose-50/20 text-rose-600 focus:ring-1 focus:ring-rose-500"
-                            : isDark
+                        className={`w-full pl-11 pr-4 py-3 rounded-2xl text-center text-lg font-mono font-black tracking-[0.5em] border outline-none transition-all ${errors.otp
+                          ? "border-rose-500 bg-rose-50/20 text-rose-600 focus:ring-1 focus:ring-rose-500"
+                          : isDark
                             ? "bg-slate-900 border-slate-700 text-emerald-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30"
                             : "bg-white border-slate-300 text-blue-700 focus:border-blue-600 focus:ring-1 focus:ring-blue-100 shadow-sm"
-                        }`}
+                          }`}
                       />
                     </div>
                     {errors.otp && (
@@ -1619,9 +1466,8 @@ export default function AuthPage() {
                   {/* Resend OTP button / Countdown */}
                   <div className="flex items-center justify-between text-xs px-1">
                     <span
-                      className={`${
-                        isDark ? "text-slate-400" : "text-slate-500"
-                      }`}
+                      className={`${isDark ? "text-slate-400" : "text-slate-500"
+                        }`}
                     >
                       Chưa nhận được mã?
                     </span>
@@ -1667,11 +1513,10 @@ export default function AuthPage() {
                     <button
                       type="button"
                       onClick={() => setRegStep(1)}
-                      className={`w-full py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
-                        isDark
-                          ? "text-slate-400 hover:text-white"
-                          : "text-slate-600 hover:text-slate-900"
-                      }`}
+                      className={`w-full py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${isDark
+                        ? "text-slate-400 hover:text-white"
+                        : "text-slate-600 hover:text-slate-900"
+                        }`}
                     >
                       <ChevronLeft size={15} />
                       Quay lại
@@ -1684,11 +1529,10 @@ export default function AuthPage() {
               {regStep === 3 && (
                 <div className="space-y-3.5 pt-1 animate-fade-slide">
                   <div
-                    className={`p-3 rounded-2xl border text-xs flex items-start gap-2.5 ${
-                      isDark
-                        ? "bg-blue-500/10 border-blue-500/20 text-blue-300"
-                        : "bg-blue-50 border-blue-200 text-blue-800"
-                    }`}
+                    className={`p-3 rounded-2xl border text-xs flex items-start gap-2.5 ${isDark
+                      ? "bg-blue-500/10 border-blue-500/20 text-blue-300"
+                      : "bg-blue-50 border-blue-200 text-blue-800"
+                      }`}
                   >
                     <Info size={18} className="shrink-0 text-blue-600 mt-0.5" />
                     <span>
@@ -1701,11 +1545,10 @@ export default function AuthPage() {
                     {regVehicles.map((veh, idx) => (
                       <div
                         key={veh.id}
-                        className={`p-3.5 rounded-2xl border transition-all ${
-                          isDark
-                            ? "bg-slate-900/60 border-slate-700/80"
-                            : "bg-white border-slate-200 shadow-sm"
-                        }`}
+                        className={`p-3.5 rounded-2xl border transition-all ${isDark
+                          ? "bg-slate-900/60 border-slate-700/80"
+                          : "bg-white border-slate-200 shadow-sm"
+                          }`}
                       >
                         {/* Vehicle Card Header */}
                         <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-dashed border-slate-200 dark:border-slate-800">
@@ -1714,9 +1557,8 @@ export default function AuthPage() {
                               {idx + 1}
                             </div>
                             <span
-                              className={`text-xs font-bold ${
-                                isDark ? "text-slate-200" : "text-slate-800"
-                              }`}
+                              className={`text-xs font-bold ${isDark ? "text-slate-200" : "text-slate-800"
+                                }`}
                             >
                               Xe số {idx + 1}
                             </span>
@@ -1738,9 +1580,8 @@ export default function AuthPage() {
                         {/* License Plate Input */}
                         <div className="mb-2.5">
                           <label
-                            className={`block text-[11px] font-semibold mb-1 ${
-                              isDark ? "text-slate-300" : "text-slate-700"
-                            }`}
+                            className={`block text-[11px] font-semibold mb-1 ${isDark ? "text-slate-300" : "text-slate-700"
+                              }`}
                           >
                             Biển số xe (VD: 51K-889.92)
                           </label>
@@ -1759,13 +1600,12 @@ export default function AuthPage() {
                                 )
                               }
                               placeholder="Nhập biển số xe"
-                              className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs border outline-none ${
-                                errors[`vehicle_${veh.id}`]
-                                  ? "border-rose-500 bg-rose-50/20 text-rose-600"
-                                  : isDark
+                              className={`w-full pl-9 pr-3 py-2.5 rounded-xl text-xs border outline-none ${errors[`vehicle_${veh.id}`]
+                                ? "border-rose-500 bg-rose-50/20 text-rose-600"
+                                : isDark
                                   ? "bg-slate-950 border-slate-700 text-slate-200 placeholder-slate-500"
                                   : "bg-slate-50 border-slate-300 text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:bg-white"
-                              }`}
+                                }`}
                             />
                           </div>
                           {errors[`vehicle_${veh.id}`] && (
@@ -1778,9 +1618,8 @@ export default function AuthPage() {
                         {/* Vehicle Name / Model */}
                         <div className="mb-2.5">
                           <label
-                            className={`block text-[11px] font-semibold mb-1 ${
-                              isDark ? "text-slate-300" : "text-slate-700"
-                            }`}
+                            className={`block text-[11px] font-semibold mb-1 ${isDark ? "text-slate-300" : "text-slate-700"
+                              }`}
                           >
                             Tên xe / Hãng xe (VD: Mazda CX-5, VF8...)
                           </label>
@@ -1791,20 +1630,18 @@ export default function AuthPage() {
                               updateVehicleField(veh.id, "vehicleName", e.target.value)
                             }
                             placeholder="Nhập tên xe hoặc hãng xe"
-                            className={`w-full px-3 py-2.5 rounded-xl text-xs border outline-none ${
-                              isDark
-                                ? "bg-slate-950 border-slate-700 text-slate-200 placeholder-slate-500"
-                                : "bg-slate-50 border-slate-300 text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:bg-white"
-                            }`}
+                            className={`w-full px-3 py-2.5 rounded-xl text-xs border outline-none ${isDark
+                              ? "bg-slate-950 border-slate-700 text-slate-200 placeholder-slate-500"
+                              : "bg-slate-50 border-slate-300 text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:bg-white"
+                              }`}
                           />
                         </div>
 
                         {/* 3 Vehicle Types */}
                         <div>
                           <label
-                            className={`block text-[11px] font-semibold mb-1.5 ${
-                              isDark ? "text-slate-300" : "text-slate-700"
-                            }`}
+                            className={`block text-[11px] font-semibold mb-1.5 ${isDark ? "text-slate-300" : "text-slate-700"
+                              }`}
                           >
                             Loại xe
                           </label>
@@ -1814,30 +1651,27 @@ export default function AuthPage() {
                               onClick={() =>
                                 updateVehicleField(veh.id, "vehicleType", "sedan")
                               }
-                              className={`cursor-pointer p-2 rounded-xl border text-center transition-all ${
-                                veh.vehicleType === "sedan"
-                                  ? isDark
-                                    ? "border-blue-500 bg-blue-600/20 shadow-sm"
-                                    : "border-blue-600 bg-blue-50 text-blue-900 shadow-sm"
-                                  : isDark
+                              className={`cursor-pointer p-2 rounded-xl border text-center transition-all ${veh.vehicleType === "sedan"
+                                ? isDark
+                                  ? "border-blue-500 bg-blue-600/20 shadow-sm"
+                                  : "border-blue-600 bg-blue-50 text-blue-900 shadow-sm"
+                                : isDark
                                   ? "border-slate-800 bg-slate-950/70 opacity-70"
                                   : "border-slate-200 bg-white hover:border-slate-300"
-                              }`}
+                                }`}
                             >
                               <div
-                                className={`w-7 h-7 mx-auto mb-1 rounded-full flex items-center justify-center ${
-                                  veh.vehicleType === "sedan"
-                                    ? "bg-blue-600 text-white"
-                                    : "bg-blue-100 text-blue-600"
-                                }`}
+                                className={`w-7 h-7 mx-auto mb-1 rounded-full flex items-center justify-center ${veh.vehicleType === "sedan"
+                                  ? "bg-blue-600 text-white"
+                                  : "bg-blue-100 text-blue-600"
+                                  }`}
                               >
                                 <Car size={15} />
                               </div>
                               <p className="text-[11px] font-bold">Sedan</p>
                               <p
-                                className={`text-[9px] ${
-                                  isDark ? "text-slate-400" : "text-slate-500"
-                                }`}
+                                className={`text-[9px] ${isDark ? "text-slate-400" : "text-slate-500"
+                                  }`}
                               >
                                 4-5 chỗ
                               </p>
@@ -1848,30 +1682,27 @@ export default function AuthPage() {
                               onClick={() =>
                                 updateVehicleField(veh.id, "vehicleType", "suv")
                               }
-                              className={`cursor-pointer p-2 rounded-xl border text-center transition-all ${
-                                veh.vehicleType === "suv"
-                                  ? isDark
-                                    ? "border-blue-500 bg-blue-600/20 shadow-sm"
-                                    : "border-blue-600 bg-blue-50 text-blue-900 shadow-sm"
-                                  : isDark
+                              className={`cursor-pointer p-2 rounded-xl border text-center transition-all ${veh.vehicleType === "suv"
+                                ? isDark
+                                  ? "border-blue-500 bg-blue-600/20 shadow-sm"
+                                  : "border-blue-600 bg-blue-50 text-blue-900 shadow-sm"
+                                : isDark
                                   ? "border-slate-800 bg-slate-950/70 opacity-70"
                                   : "border-slate-200 bg-white hover:border-slate-300"
-                              }`}
+                                }`}
                             >
                               <div
-                                className={`w-7 h-7 mx-auto mb-1 rounded-full flex items-center justify-center ${
-                                  veh.vehicleType === "suv"
-                                    ? "bg-indigo-600 text-white"
-                                    : "bg-indigo-100 text-indigo-600"
-                                }`}
+                                className={`w-7 h-7 mx-auto mb-1 rounded-full flex items-center justify-center ${veh.vehicleType === "suv"
+                                  ? "bg-indigo-600 text-white"
+                                  : "bg-indigo-100 text-indigo-600"
+                                  }`}
                               >
                                 <Truck size={15} />
                               </div>
                               <p className="text-[11px] font-bold">SUV / MPV</p>
                               <p
-                                className={`text-[9px] ${
-                                  isDark ? "text-slate-400" : "text-slate-500"
-                                }`}
+                                className={`text-[9px] ${isDark ? "text-slate-400" : "text-slate-500"
+                                  }`}
                               >
                                 Gầm cao
                               </p>
@@ -1882,30 +1713,27 @@ export default function AuthPage() {
                               onClick={() =>
                                 updateVehicleField(veh.id, "vehicleType", "ev")
                               }
-                              className={`cursor-pointer p-2 rounded-xl border text-center transition-all ${
-                                veh.vehicleType === "ev"
-                                  ? isDark
-                                    ? "border-emerald-500 bg-emerald-600/20 shadow-sm"
-                                    : "border-emerald-600 bg-emerald-50 text-emerald-900 shadow-sm"
-                                  : isDark
+                              className={`cursor-pointer p-2 rounded-xl border text-center transition-all ${veh.vehicleType === "ev"
+                                ? isDark
+                                  ? "border-emerald-500 bg-emerald-600/20 shadow-sm"
+                                  : "border-emerald-600 bg-emerald-50 text-emerald-900 shadow-sm"
+                                : isDark
                                   ? "border-slate-800 bg-slate-950/70 opacity-70"
                                   : "border-slate-200 bg-white hover:border-slate-300"
-                              }`}
+                                }`}
                             >
                               <div
-                                className={`w-7 h-7 mx-auto mb-1 rounded-full flex items-center justify-center ${
-                                  veh.vehicleType === "ev"
-                                    ? "bg-emerald-600 text-white"
-                                    : "bg-emerald-100 text-emerald-600"
-                                }`}
+                                className={`w-7 h-7 mx-auto mb-1 rounded-full flex items-center justify-center ${veh.vehicleType === "ev"
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-emerald-100 text-emerald-600"
+                                  }`}
                               >
                                 <Zap size={15} />
                               </div>
                               <p className="text-[11px] font-bold">Xe Điện</p>
                               <p
-                                className={`text-[9px] ${
-                                  isDark ? "text-slate-400" : "text-slate-500"
-                                }`}
+                                className={`text-[9px] ${isDark ? "text-slate-400" : "text-slate-500"
+                                  }`}
                               >
                                 Cổng sạc EV
                               </p>
@@ -1920,11 +1748,10 @@ export default function AuthPage() {
                   <button
                     type="button"
                     onClick={addVehicleCard}
-                    className={`w-full py-2.5 px-3 rounded-2xl border-2 border-dashed font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer ${
-                      isDark
-                        ? "border-blue-500/40 text-blue-400 hover:bg-blue-500/10 hover:border-blue-500"
-                        : "border-blue-300 text-blue-600 hover:bg-blue-50 hover:border-blue-500"
-                    }`}
+                    className={`w-full py-2.5 px-3 rounded-2xl border-2 border-dashed font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer ${isDark
+                      ? "border-blue-500/40 text-blue-400 hover:bg-blue-500/10 hover:border-blue-500"
+                      : "border-blue-300 text-blue-600 hover:bg-blue-50 hover:border-blue-500"
+                      }`}
                   >
                     <Plus size={16} />
                     <span>Thêm xe khác</span>
@@ -1945,9 +1772,8 @@ export default function AuthPage() {
                         className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                       />
                       <span
-                        className={`text-[11px] leading-relaxed ${
-                          isDark ? "text-slate-300" : "text-slate-600"
-                        }`}
+                        className={`text-[11px] leading-relaxed ${isDark ? "text-slate-300" : "text-slate-600"
+                          }`}
                       >
                         Tôi đã đọc và đồng ý với{" "}
                         <a
@@ -2010,11 +1836,10 @@ export default function AuthPage() {
                     <button
                       type="button"
                       onClick={() => setRegStep(2)}
-                      className={`w-full py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer ${
-                        isDark
-                          ? "text-slate-400 hover:text-white"
-                          : "text-slate-600 hover:text-slate-900"
-                      }`}
+                      className={`w-full py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer ${isDark
+                        ? "text-slate-400 hover:text-white"
+                        : "text-slate-600 hover:text-slate-900"
+                        }`}
                     >
                       <ChevronLeft size={15} />
                       Quay lại
@@ -2033,16 +1858,14 @@ export default function AuthPage() {
                 <div className="flex items-center justify-between">
                   <div>
                     <h2
-                      className={`text-base font-extrabold tracking-tight ${
-                        isDark ? "text-white" : "text-slate-900"
-                      }`}
+                      className={`text-base font-extrabold tracking-tight ${isDark ? "text-white" : "text-slate-900"
+                        }`}
                     >
                       {forgotStep === 1 ? "Quên mật khẩu? 🔑" : "Tạo mật khẩu mới 🔒"}
                     </h2>
                     <p
-                      className={`text-[11px] mt-0.5 ${
-                        isDark ? "text-slate-400" : "text-slate-500"
-                      }`}
+                      className={`text-[11px] mt-0.5 ${isDark ? "text-slate-400" : "text-slate-500"
+                        }`}
                     >
                       {forgotStep === 1
                         ? "Nhập email tài khoản để nhận mã OTP xác thực"
@@ -2057,14 +1880,12 @@ export default function AuthPage() {
                 {/* Progress bar (2 steps) */}
                 <div className="grid grid-cols-2 gap-1.5 pt-1">
                   <div
-                    className={`h-1 rounded-full transition-all duration-300 ${
-                      forgotStep >= 1 ? "bg-blue-600" : "bg-slate-200"
-                    }`}
+                    className={`h-1 rounded-full transition-all duration-300 ${forgotStep >= 1 ? "bg-blue-600" : "bg-slate-200"
+                      }`}
                   ></div>
                   <div
-                    className={`h-1 rounded-full transition-all duration-300 ${
-                      forgotStep >= 2 ? "bg-blue-600" : "bg-slate-200"
-                    }`}
+                    className={`h-1 rounded-full transition-all duration-300 ${forgotStep >= 2 ? "bg-blue-600" : "bg-slate-200"
+                      }`}
                   ></div>
                 </div>
               </div>
@@ -2075,9 +1896,8 @@ export default function AuthPage() {
                   {/* Email Input */}
                   <div>
                     <label
-                      className={`block text-xs font-semibold mb-1.5 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-xs font-semibold mb-1.5 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Email tài khoản
                     </label>
@@ -2094,13 +1914,11 @@ export default function AuthPage() {
                           if (errors.forgotEmail) setErrors((prev) => ({ ...prev, forgotEmail: "" }));
                         }}
                         placeholder="name@example.com"
-                        className={`w-full pl-10 pr-3.5 py-3 rounded-2xl text-xs border transition-all outline-none ${
-                          errors.forgotEmail
-                            ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
-                            : ""
-                        } ${
-                          forgotOtpSent ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white text-slate-900 border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm"
-                        }`}
+                        className={`w-full pl-10 pr-3.5 py-3 rounded-2xl text-xs border transition-all outline-none ${errors.forgotEmail
+                          ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
+                          : ""
+                          } ${forgotOtpSent ? "bg-slate-100 text-slate-500 cursor-not-allowed" : "bg-white text-slate-900 border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm"
+                          }`}
                       />
                     </div>
                     {errors.forgotEmail && (
@@ -2151,9 +1969,8 @@ export default function AuthPage() {
                       <div>
                         <div className="flex items-center justify-between mb-1.5">
                           <label
-                            className={`text-xs font-semibold ${
-                              isDark ? "text-slate-300" : "text-slate-700"
-                            }`}
+                            className={`text-xs font-semibold ${isDark ? "text-slate-300" : "text-slate-700"
+                              }`}
                           >
                             Nhập mã OTP 6 số
                           </label>
@@ -2190,11 +2007,10 @@ export default function AuthPage() {
                               if (errors.forgotOtp) setErrors((prev) => ({ ...prev, forgotOtp: "" }));
                             }}
                             placeholder="------"
-                            className={`w-full pl-10 pr-4 py-3 rounded-2xl text-center text-lg font-mono tracking-[0.5em] font-bold border transition-all outline-none ${
-                              errors.forgotOtp
-                                ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
-                                : ""
-                            } bg-white border-slate-200 text-slate-900 placeholder-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm`}
+                            className={`w-full pl-10 pr-4 py-3 rounded-2xl text-center text-lg font-mono tracking-[0.5em] font-bold border transition-all outline-none ${errors.forgotOtp
+                              ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
+                              : ""
+                              } bg-white border-slate-200 text-slate-900 placeholder-slate-300 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm`}
                           />
                         </div>
                         {errors.forgotOtp && (
@@ -2270,9 +2086,8 @@ export default function AuthPage() {
                   {/* New Password */}
                   <div>
                     <label
-                      className={`block text-xs font-semibold mb-1.5 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-xs font-semibold mb-1.5 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Mật khẩu mới
                     </label>
@@ -2288,11 +2103,10 @@ export default function AuthPage() {
                           if (errors.forgotNewPassword) setErrors((prev) => ({ ...prev, forgotNewPassword: "" }));
                         }}
                         placeholder="Tối thiểu 8 ký tự"
-                        className={`w-full pl-10 pr-10 py-3 rounded-2xl text-xs border transition-all outline-none ${
-                          errors.forgotNewPassword
-                            ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
-                            : ""
-                        } bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm`}
+                        className={`w-full pl-10 pr-10 py-3 rounded-2xl text-xs border transition-all outline-none ${errors.forgotNewPassword
+                          ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
+                          : ""
+                          } bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm`}
                       />
                       <button
                         type="button"
@@ -2330,9 +2144,8 @@ export default function AuthPage() {
                   {/* Confirm New Password */}
                   <div>
                     <label
-                      className={`block text-xs font-semibold mb-1.5 ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
+                      className={`block text-xs font-semibold mb-1.5 ${isDark ? "text-slate-300" : "text-slate-700"
+                        }`}
                     >
                       Xác nhận mật khẩu mới
                     </label>
@@ -2348,11 +2161,10 @@ export default function AuthPage() {
                           if (errors.forgotConfirmPassword) setErrors((prev) => ({ ...prev, forgotConfirmPassword: "" }));
                         }}
                         placeholder="Nhập lại mật khẩu mới"
-                        className={`w-full pl-10 pr-10 py-3 rounded-2xl text-xs border transition-all outline-none ${
-                          errors.forgotConfirmPassword
-                            ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
-                            : ""
-                        } bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm`}
+                        className={`w-full pl-10 pr-10 py-3 rounded-2xl text-xs border transition-all outline-none ${errors.forgotConfirmPassword
+                          ? "border-rose-500 focus:ring-1 focus:ring-rose-500"
+                          : ""
+                          } bg-white border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-100 shadow-sm`}
                       />
                       <button
                         type="button"
@@ -2393,9 +2205,8 @@ export default function AuthPage() {
                     <button
                       type="button"
                       onClick={() => setForgotStep(1)}
-                      className={`w-full py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer ${
-                        isDark ? "text-slate-400 hover:text-white" : "text-slate-600 hover:text-slate-900"
-                      }`}
+                      className={`w-full py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer ${isDark ? "text-slate-400 hover:text-white" : "text-slate-600 hover:text-slate-900"
+                        }`}
                     >
                       <ChevronLeft size={15} />
                       Quay lại bước trước
@@ -2408,11 +2219,10 @@ export default function AuthPage() {
         </div>
 
         {/* PHONE BOTTOM INDICATOR BAR */}
-        <div className="w-full py-2 flex justify-center items-center pointer-events-none z-50">
+        <div className="w-full py-2 shrink-0 flex justify-center items-center pointer-events-none z-50">
           <div
-            className={`w-32 h-1 rounded-full ${
-              isDark ? "bg-slate-700" : "bg-slate-400/80"
-            }`}
+            className={`w-32 h-1 rounded-full ${isDark ? "bg-slate-700" : "bg-slate-400/80"
+              }`}
           ></div>
         </div>
       </div>

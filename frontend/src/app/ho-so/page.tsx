@@ -36,12 +36,40 @@ import {
   RotateCcw,
   RefreshCw,
   Check,
+  History,
+  ArrowDownLeft,
+  ArrowUpRight,
 } from "lucide-react";
 import { clsx } from "clsx";
 import { useStore, Vehicle } from "@/store";
 import { lots, Lot } from "@/lib/mock/lots";
-import { updateProfileApi, changePasswordApi, getMeApi, getLotsApi, addVehicleApi, updateVehicleApi, deleteVehicleApi } from "@/lib/api";
+import {
+  updateProfileApi,
+  changePasswordApi,
+  getMeApi,
+  getLotsApi,
+  addVehicleApi,
+  updateVehicleApi,
+  deleteVehicleApi,
+  getWalletApi,
+  withdrawWalletApi,
+  topupWalletApi,
+} from "@/lib/api";
 import { Sedan4SeatsIcon, Suv7SeatsIcon, EvCarIcon } from "@/components/ui/VehicleIcons";
+
+const POPULAR_BANKS = [
+  { code: "MB", name: "MB Bank", fullName: "Ngân hàng Quân Đội" },
+  { code: "VCB", name: "Vietcombank", fullName: "Ngân hàng Ngoại Thương" },
+  { code: "TCB", name: "Techcombank", fullName: "Ngân hàng Kỹ Thương" },
+  { code: "BIDV", name: "BIDV", fullName: "Ngân hàng Đầu tư & Phát triển" },
+  { code: "CTG", name: "VietinBank", fullName: "Ngân hàng Công Thương" },
+  { code: "ACB", name: "ACB", fullName: "Ngân hàng Á Châu" },
+  { code: "VPB", name: "VPBank", fullName: "Ngân hàng Việt Nam Thịnh Vượng" },
+  { code: "TPB", name: "TPBank", fullName: "Ngân hàng Tiên Phong" },
+  { code: "STB", name: "Sacombank", fullName: "Ngân hàng Sài Gòn Thương Tín" },
+  { code: "AGR", name: "Agribank", fullName: "Ngân hàng Nông Nghiệp & PTNT" },
+  { code: "VIB", name: "VIB", fullName: "Ngân hàng Quốc Tế" },
+];
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -63,6 +91,11 @@ export default function ProfilePage() {
   const history = useStore((s) => s.history);
   const favoriteLots = useStore((s) => s.favoriteLots || []);
   const toggleFavoriteLot = useStore((s) => s.toggleFavoriteLot);
+  const walletBalance = useStore((s) => s.walletBalance);
+  const setWalletBalance = useStore((s) => s.setWalletBalance);
+  const updateWalletBalance = useStore((s) => s.updateWalletBalance);
+  const savedPaymentAccounts = useStore((s) => s.savedPaymentAccounts || []);
+  const addToast = useStore((s) => s.addToast);
 
   // Fallback demo user if not logged in
   const currentUser = user || {
@@ -89,7 +122,6 @@ export default function ProfilePage() {
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [isAvatarSheetOpen, setIsAvatarSheetOpen] = useState(false);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
-  const [isPolicyModalOpen, setIsPolicyModalOpen] = useState(false);
 
   // Camera & Avatar state
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
@@ -109,6 +141,28 @@ export default function ProfilePage() {
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
 
+  // Ví EZ-Space & Rút tiền state
+  const [walletTransactions, setWalletTransactions] = useState<any[]>([]);
+  const [isWithdrawOpen, setIsWithdrawOpen] = useState(false);
+  const [isWalletHistoryOpen, setIsWalletHistoryOpen] = useState(false);
+  const [withdrawAmount, setWithdrawAmount] = useState("50000");
+  const [withdrawBank, setWithdrawBank] = useState("MB Bank");
+  const [withdrawAccountNo, setWithdrawAccountNo] = useState("");
+  const [withdrawAccountName, setWithdrawAccountName] = useState(currentUser.name);
+  const [isWithdrawing, setIsWithdrawing] = useState(false);
+  const [isTopupLoading, setIsTopupLoading] = useState(false);
+
+  // Open edit profile sheet when navigated with ?edit=1 (e.g. from Quick Access)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("edit") === "1") {
+      setIsEditProfileOpen(true);
+      router.replace("/ho-so");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Sync profile from backend on mount
   useEffect(() => {
     const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
@@ -122,6 +176,9 @@ export default function ProfilePage() {
               phone: res.data.user.phone,
               avatar: res.data.user.avatar_url || "",
             });
+            if (res.data.user.wallet_balance !== undefined) {
+              setWalletBalance(Number(res.data.user.wallet_balance));
+            }
             if (Array.isArray(res.data.vehicles)) {
               setVehicles(
                 res.data.vehicles.map((v: any) => ({
@@ -134,9 +191,110 @@ export default function ProfilePage() {
             }
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   }, []);
+
+  // Load wallet data from backend
+  const loadWalletData = async () => {
+    const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
+    if (!token) return;
+    try {
+      const res = await getWalletApi(token);
+      if (res && res.success && res.data) {
+        setWalletBalance(Number(res.data.balance || 0));
+        setWalletTransactions(res.data.transactions || []);
+      }
+    } catch { }
+  };
+
+  useEffect(() => {
+    loadWalletData();
+  }, [user?.token]);
+
+  // Tự động điền tài khoản ngân hàng mặc định từ Phương thức thanh toán
+  useEffect(() => {
+    if (savedPaymentAccounts.length > 0) {
+      const def = savedPaymentAccounts.find((a) => a.isDefault) || savedPaymentAccounts[0];
+      if (def) {
+        if (def.bankName) setWithdrawBank(def.bankName);
+        if (def.accountNumber) setWithdrawAccountNo(def.accountNumber);
+        if (def.accountName) setWithdrawAccountName(def.accountName);
+      }
+    }
+  }, [savedPaymentAccounts]);
+
+  const handleWithdrawSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
+    if (!token) {
+      showToast("Vui lòng đăng nhập để rút tiền");
+      return;
+    }
+    const amt = Number(withdrawAmount);
+    if (isNaN(amt) || amt <= 0) {
+      showToast("Số tiền rút không hợp lệ");
+      return;
+    }
+    if (amt > walletBalance) {
+      showToast(`Số dư ví không đủ (Hiện có: ${walletBalance.toLocaleString("vi-VN")}đ)`);
+      return;
+    }
+    if (!withdrawAccountNo.trim()) {
+      showToast("Vui lòng nhập số tài khoản ngân hàng nhận tiền");
+      return;
+    }
+
+    setIsWithdrawing(true);
+    try {
+      const res = await withdrawWalletApi(token, {
+        amount: amt,
+        bank_name: withdrawBank,
+        account_number: withdrawAccountNo.trim(),
+        account_name: withdrawAccountName.trim() || currentUser.name,
+      });
+
+      if (res && res.success) {
+        const remaining = res.data?.remaining_balance ?? Math.max(0, walletBalance - amt);
+        setWalletBalance(remaining);
+        showToast(res.message || `Đã rút thành công ${amt.toLocaleString("vi-VN")}đ về ${withdrawBank}!`);
+        setIsWithdrawOpen(false);
+        await loadWalletData();
+      } else {
+        showToast(res?.message || "Rút tiền thất bại, vui lòng thử lại");
+      }
+    } catch {
+      showToast("Lỗi kết nối máy chủ khi rút tiền");
+    } finally {
+      setIsWithdrawing(false);
+    }
+  };
+
+  const handleDemoTopup = async (amt = 50000) => {
+    const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
+    if (!token) {
+      updateWalletBalance(amt);
+      showToast(`Đã nạp demo +${amt.toLocaleString("vi-VN")}đ vào ví!`);
+      return;
+    }
+    setIsTopupLoading(true);
+    try {
+      const res = await topupWalletApi(token, amt);
+      if (res && res.success) {
+        setWalletBalance(res.data?.balance ?? (walletBalance + amt));
+        showToast(res.message || `Đã nạp thành công +${amt.toLocaleString("vi-VN")}đ vào ví!`);
+        await loadWalletData();
+      } else {
+        updateWalletBalance(amt);
+        showToast(`Đã nạp demo +${amt.toLocaleString("vi-VN")}đ vào ví!`);
+      }
+    } catch {
+      updateWalletBalance(amt);
+      showToast(`Đã nạp demo +${amt.toLocaleString("vi-VN")}đ vào ví!`);
+    } finally {
+      setIsTopupLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (user) {
@@ -165,8 +323,15 @@ export default function ProfilePage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordStrength, setPasswordStrength] = useState<"none" | "weak" | "medium" | "strong">("none");
 
-  // GPS state
+  // GPS state (đồng bộ với sessionStorage / localStorage của trang Khám phá)
   const [gpsEnabled, setGpsEnabled] = useState(true);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const status =
+      sessionStorage.getItem("ez_gps_status") || localStorage.getItem("ez_gps_status");
+    if (status === "denied") setGpsEnabled(false);
+    else if (status === "active") setGpsEnabled(true);
+  }, []);
 
   // Favorite lots synced with global store and all lots list
   const [allLots, setAllLots] = useState<Lot[]>(lots);
@@ -195,7 +360,7 @@ export default function ProfilePage() {
   const toggleFavorite = (lotId: string, lotName: string) => {
     const currentlyFav = isFav(lotId);
     toggleFavoriteLot(lotId);
-    showToast(currentlyFav ? `Đã bỏ ${lotName} khỏi danh sách yêu thích` : `Đã thêm ${lotName} vào vị trí yêu thích`);
+    showToast(currentlyFav ? `Đã bỏ ${lotName} khỏi danh sách yêu thích` : `Đã thêm ${lotName} vào bãi đỗ yêu thích`);
   };
 
   // Real calculation of parking hours from completed bookings
@@ -209,12 +374,12 @@ export default function ProfilePage() {
   // Avatar initials
   const initials = currentUser.name
     ? currentUser.name
-        .trim()
-        .split(" ")
-        .map((w) => w[0])
-        .slice(-2)
-        .join("")
-        .toUpperCase()
+      .trim()
+      .split(" ")
+      .map((w) => w[0])
+      .slice(-2)
+      .join("")
+      .toUpperCase()
     : "PM";
 
   // Helper xử lý ảnh thành avatar vuông 400x400 sắc nét và nén nhẹ
@@ -314,7 +479,7 @@ export default function ProfilePage() {
       setIsCameraLoading(false);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        videoRef.current.play().catch(() => {});
+        videoRef.current.play().catch(() => { });
       }
     } catch (err: any) {
       console.warn("Camera error:", err);
@@ -387,7 +552,7 @@ export default function ProfilePage() {
   useEffect(() => {
     if (isCameraModalOpen && cameraStream && videoRef.current) {
       videoRef.current.srcObject = cameraStream;
-      videoRef.current.play().catch(() => {});
+      videoRef.current.play().catch(() => { });
     }
   }, [isCameraModalOpen, cameraStream]);
 
@@ -603,7 +768,7 @@ export default function ProfilePage() {
     <div className="relative min-h-full bg-slate-50 flex flex-col font-sans text-slate-800 antialiased selection:bg-blue-100 selection:text-blue-700">
 
       {/* Vùng Nội Dung Cuộn Chính */}
-      <div className="flex-1 overflow-y-auto no-scrollbar pb-24">
+      <div className="flex-1 flex flex-col overflow-y-auto no-scrollbar pb-2.5">
         {/* 4.1 Header Hồ Sơ (Hero Card) */}
         <div className="relative bg-gradient-to-b from-[#EFF6FF] via-[#DBEAFE]/70 to-[#EFF6FF]/30 pt-6 pb-6 px-5 rounded-b-[32px] border-b border-blue-100/60 overflow-hidden">
           {/* Background Blobs nhẹ nhàng */}
@@ -694,23 +859,41 @@ export default function ProfilePage() {
         </div>
 
         {/* Vùng Nội Dung Các Section Chi Tiết */}
-        <div className="px-4 mt-5 space-y-5">
+        <div className="px-4 mt-5 flex-1 flex flex-col space-y-5">
+          {/* Ô SỐ DƯ TÀI KHOẢN (VÍ TIỀN TỆ & HOÀN CỌC) */}
+          <section className="bg-white rounded-2xl p-3.5 shadow-soft border border-slate-100 flex items-center justify-between gap-3">
+            <div className="flex items-center space-x-3 min-w-0">
+              {/* 1. Hình ví */}
+              <div className="w-10 h-10 rounded-xl bg-blue-50 text-primary border border-blue-100/80 flex items-center justify-center shrink-0 shadow-xs">
+                <Wallet className="w-5 h-5 text-primary" />
+              </div>
+              {/* 2. Số dư tài khoản & 3. Số tiền hiện có */}
+              <div className="min-w-0">
+                <span className="text-[11px] font-semibold text-slate-500 block truncate">Số dư tài khoản</span>
+                <span className="text-base font-extrabold text-slate-900 tracking-tight">
+                  {walletBalance.toLocaleString("vi-VN")}đ
+                </span>
+              </div>
+            </div>
+
+            {/* 4. Rút tiền - Chuyển sang trang rút tiền riêng */}
+            <button
+              type="button"
+              onClick={() => router.push("/rut-tien")}
+              className="px-3.5 py-2 bg-primary hover:bg-primary-dark text-white rounded-xl text-xs font-bold shadow-sm active:scale-95 transition-all flex items-center space-x-1.5 shrink-0 cursor-pointer"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              <span>Rút tiền</span>
+            </button>
+          </section>
+
           {/* 4.2 Mục "XE CỦA TÔI" (FR-02) */}
           <section>
-            <div className="flex items-center justify-between mb-2.5">
-              <div>
-                <h2 className="text-[15px] font-bold text-slate-900 flex items-center space-x-1.5">
-                  <Car className="w-4 h-4 text-primary" />
-                  <span>Xe của tôi</span>
-                </h2>
-              </div>
-              <button
-                onClick={() => setIsAddVehicleOpen(true)}
-                className="inline-flex items-center space-x-1 px-3 py-1.5 bg-primary text-white rounded-xl text-xs font-bold shadow-sm hover:bg-primary-dark active:scale-95 transition-all cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Thêm xe</span>
-              </button>
+            <div className="mb-2.5">
+              <h2 className="text-[15px] font-bold text-slate-900 flex items-center space-x-1.5">
+                <Car className="w-4 h-4 text-primary" />
+                <span>Xe của tôi</span>
+              </h2>
             </div>
 
             {/* Danh sách xe xếp dọc (Vertical Stack) hoặc Empty State */}
@@ -748,8 +931,8 @@ export default function ProfilePage() {
                                 isEv
                                   ? "bg-emerald-50 text-emerald-600 border-emerald-100"
                                   : isSuv
-                                  ? "bg-orange-50 text-orange-600 border-orange-100"
-                                  : "bg-blue-50 text-primary border-blue-100"
+                                    ? "bg-orange-50 text-orange-600 border-orange-100"
+                                    : "bg-blue-50 text-primary border-blue-100"
                               )}
                             >
                               {isEv ? (
@@ -770,8 +953,8 @@ export default function ProfilePage() {
                               isEv
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : isSuv
-                                ? "bg-orange-50 text-orange-700 border border-orange-200"
-                                : "bg-blue-50 text-blue-700 border border-blue-200"
+                                  ? "bg-orange-50 text-orange-700 border border-orange-200"
+                                  : "bg-blue-50 text-blue-700 border border-blue-200"
                             )}
                           >
                             {isEv ? (v.evBodyType ? `EV • ${v.evBodyType}` : "EV") : v.type}
@@ -826,22 +1009,13 @@ export default function ProfilePage() {
             )}
           </section>
 
-          {/* VỊ TRÍ ĐỖ YÊU THÍCH */}
+          {/* BÃI ĐỖ YÊU THÍCH */}
           <section id="favoriteLocationsSection">
-            <div className="flex items-center justify-between mb-2.5">
-              <div>
-                <h2 className="text-[15px] font-bold text-slate-900 flex items-center space-x-1.5">
-                  <Heart className="w-4 h-4 text-rose-500 fill-rose-500" />
-                  <span>Vị trí đỗ yêu thích</span>
-                </h2>
-              </div>
-              <Link
-                href="/kham-pha"
-                className="inline-flex items-center space-x-1 px-2.5 py-1 bg-blue-50 text-primary border border-blue-200 rounded-xl text-xs font-bold hover:bg-blue-100 active:scale-95 transition-all"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Khám phá</span>
-              </Link>
+            <div className="mb-2.5">
+              <h2 className="text-[15px] font-bold text-slate-900 flex items-center space-x-1.5">
+                <Heart className="w-4 h-4 text-rose-500 fill-rose-500" />
+                <span>Bãi đỗ yêu thích</span>
+              </h2>
             </div>
 
             {displayFavLots.length === 0 ? (
@@ -849,66 +1023,54 @@ export default function ProfilePage() {
                 <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-400 flex items-center justify-center mx-auto mb-2">
                   <Heart className="w-5 h-5" />
                 </div>
-                <h3 className="text-xs font-bold text-slate-700">Chưa có vị trí đỗ yêu thích</h3>
+                <h3 className="text-xs font-bold text-slate-700">Chưa có bãi đỗ yêu thích</h3>
                 <p className="text-[11px] text-slate-400 mt-1 max-w-[260px] mx-auto">
                   Bạn chưa lưu bãi đỗ nào. Khám phá các bãi đỗ gần bạn và bấm biểu tượng trái tim để lưu lại nhé!
                 </p>
-                <Link
-                  href="/kham-pha"
-                  className="mt-3 inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-blue-50 text-primary border border-blue-200 rounded-xl text-xs font-bold hover:bg-blue-100 active:scale-95 transition-all shadow-sm"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Khám phá bãi đỗ</span>
-                </Link>
+
               </div>
             ) : (
               <div className="space-y-2.5">
-                {displayFavLots.map((lot: Lot, idx: number) => {
-                    const isLotFav = isFav(lot.id);
-                    const quenSpot = idx === 0 ? "A-07" : "C-12";
-                    const floorLabel = idx === 0 ? "Tầng B2" : "Mặt đất";
+                {displayFavLots.map((lot: Lot) => {
+                  const isLotFav = isFav(lot.id);
 
-                    return (
-                      <div
-                        key={lot.id}
-                        className="bg-white rounded-2xl p-3.5 border border-slate-100 shadow-sm flex items-center justify-between hover:border-blue-200 transition-colors"
+                  return (
+                    <div
+                      key={lot.id}
+                      className="bg-white rounded-2xl p-3.5 border border-slate-100 shadow-sm flex items-center justify-between hover:border-blue-200 transition-colors"
+                    >
+                      <Link href={`/bai/${lot.id}`} className="flex items-start space-x-3 flex-1">
+                        <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-primary font-bold text-base shrink-0">
+                          P
+                        </div>
+                        <div>
+                          <div className="flex items-center space-x-1.5">
+                            <h3 className="text-sm font-bold text-slate-900">{lot.name}</h3>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{lot.address}</p>
+                          <div className="flex items-center space-x-3 mt-1.5">
+                            <span className="inline-flex items-center space-x-1 text-[11px] font-semibold text-emerald-600">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                              <span>Còn {lot.available.total} chỗ</span>
+                            </span>
+                          </div>
+                        </div>
+                      </Link>
+                      <button
+                        onClick={() => toggleFavorite(lot.id, lot.name)}
+                        className="p-2 rounded-full text-rose-500 hover:bg-rose-50 active:scale-90 transition-transform shrink-0 ml-2"
+                        aria-label="Yêu thích"
                       >
-                        <Link href={`/bai/${lot.id}`} className="flex items-start space-x-3 flex-1">
-                          <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-primary font-bold text-base shrink-0">
-                            P
-                          </div>
-                          <div>
-                            <div className="flex items-center space-x-1.5">
-                              <h3 className="text-sm font-bold text-slate-900">{lot.name}</h3>
-                              <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold">
-                                {floorLabel}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">{lot.address}</p>
-                            <div className="flex items-center space-x-3 mt-1.5">
-                              <span className="inline-flex items-center space-x-1 text-[11px] font-semibold text-emerald-600">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                <span>Còn {lot.available.total} chỗ</span>
-                              </span>
-                              <span className="text-[11px] text-blue-600 font-medium">Ô quen: {quenSpot}</span>
-                            </div>
-                          </div>
-                        </Link>
-                        <button
-                          onClick={() => toggleFavorite(lot.id, lot.name)}
-                          className="p-2 rounded-full text-rose-500 hover:bg-rose-50 active:scale-90 transition-transform shrink-0 ml-2"
-                          aria-label="Yêu thích"
-                        >
-                          <Heart
-                            className={clsx(
-                              "w-4 h-4 transition-colors",
-                              isLotFav ? "text-rose-500 fill-rose-500" : "text-slate-300"
-                            )}
-                          />
-                        </button>
-                      </div>
-                    );
-                  })}
+                        <Heart
+                          className={clsx(
+                            "w-4 h-4 transition-colors",
+                            isLotFav ? "text-rose-500 fill-rose-500" : "text-slate-300"
+                          )}
+                        />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
@@ -932,6 +1094,22 @@ export default function ProfilePage() {
                   </div>
                   <div>
                     <div className="font-bold text-slate-800 text-xs">Phương thức thanh toán</div>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-400" />
+              </Link>
+
+              {/* Chi tiết quỹ tiền - Link sang trang riêng */}
+              <Link
+                href="/chi-tiet-quy-tien"
+                className="w-full py-2.5 flex items-center justify-between text-left hover:bg-slate-50 active:bg-slate-100 rounded-lg px-1 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center space-x-3">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                    <History className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="font-bold text-slate-800 text-xs">Chi tiết quỹ tiền</div>
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400" />
@@ -971,7 +1149,6 @@ export default function ProfilePage() {
                   </div>
                   <div>
                     <div className="font-bold text-slate-800 text-xs">Thông báo giữ chỗ</div>
-                    <div className="text-[11px] text-slate-400">Nhắc hạn 10p cọc & 20p tới bãi</div>
                   </div>
                 </div>
                 {/* Toggle switch có animation */}
@@ -997,7 +1174,6 @@ export default function ProfilePage() {
                   </div>
                   <div>
                     <div className="font-bold text-slate-800 text-xs">Truy cập vị trí (GPS)</div>
-                    <div className="text-[11px] text-slate-400">Tìm bãi trống gần xe nhất</div>
                   </div>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer">
@@ -1005,8 +1181,17 @@ export default function ProfilePage() {
                     type="checkbox"
                     checked={gpsEnabled}
                     onChange={(e) => {
-                      setGpsEnabled(e.target.checked);
-                      showToast(e.target.checked ? "Đã bật định vị GPS" : "Đã tắt định vị GPS");
+                      const next = e.target.checked;
+                      setGpsEnabled(next);
+                      try {
+                        sessionStorage.setItem("ez_gps_status", next ? "active" : "denied");
+                        localStorage.setItem("ez_gps_status", next ? "active" : "denied");
+                        if (!next) {
+                          sessionStorage.removeItem("ez_gps_coords");
+                          localStorage.removeItem("ez_gps_coords");
+                        }
+                      } catch { }
+                      showToast(next ? "Đã bật định vị GPS" : "Đã tắt định vị GPS");
                     }}
                     className="sr-only peer"
                   />
@@ -1025,7 +1210,6 @@ export default function ProfilePage() {
                   </div>
                   <div>
                     <div className="font-bold text-slate-800 text-xs">Đổi mật khẩu</div>
-                    <div className="text-[11px] text-slate-400">Cập nhật mật khẩu định kỳ</div>
                   </div>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400" />
@@ -1040,10 +1224,9 @@ export default function ProfilePage() {
               <span>Hỗ trợ & Thông tin</span>
             </h2>
             <div className="divide-y divide-slate-100 text-xs">
-              {/* Button Chính sách & Quy định - Nằm TRÊN tổng đài hỗ trợ */}
-              <button
-                type="button"
-                onClick={() => setIsPolicyModalOpen(true)}
+              {/* Liên kết Chính sách & Quy định - Chuyển sang trang riêng */}
+              <Link
+                href="/chinh-sach"
                 className="w-full py-2.5 flex items-center justify-between hover:bg-slate-50 rounded-lg px-1 transition-colors text-left cursor-pointer"
               >
                 <div className="flex items-center space-x-3">
@@ -1051,7 +1234,7 @@ export default function ProfilePage() {
                   <span className="font-bold text-slate-700">Chính sách & Quy định</span>
                 </div>
                 <ChevronRight className="w-4 h-4 text-slate-400" />
-              </button>
+              </Link>
 
               <a href="tel:19006868" className="py-2.5 flex items-center justify-between hover:bg-slate-50 rounded-lg px-1">
                 <div className="flex items-center space-x-3">
@@ -1064,7 +1247,7 @@ export default function ProfilePage() {
           </section>
 
           {/* 4.6 Vùng Nguy Hiểm: Đăng Xuất & Xóa Tài Khoản */}
-          <div className="space-y-3 pt-2 pb-6">
+          <div className="mt-auto space-y-2 pt-1 pb-1">
             <button
               onClick={() => setIsLogoutModalOpen(true)}
               className="w-full h-12 bg-red-50 text-red-600 font-bold rounded-2xl border border-red-100 flex items-center justify-center space-x-2 hover:bg-red-100/70 active:scale-95 transition-all text-xs"
@@ -1083,7 +1266,7 @@ export default function ProfilePage() {
             </div>
 
             {/* Logo P & Slogan chân trang */}
-            <div className="pt-3 text-center flex flex-col items-center justify-center space-y-1">
+            <div className="pt-1 text-center flex flex-col items-center justify-center space-y-1">
               <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-primary to-blue-400 text-white font-black text-xs flex items-center justify-center shadow-sm">
                 P
               </div>
@@ -1285,7 +1468,7 @@ export default function ProfilePage() {
                 <label className="block font-bold text-slate-700 mb-1">Biển số xe (Việt Nam)</label>
                 <input
                   type="text"
-                  placeholder="Ví dụ: 43A-999.88 hoặc 51K-123.45"
+                  placeholder="43A-123.45"
                   value={newVPlate}
                   onChange={(e) => setNewVPlate(e.target.value.toUpperCase())}
                   required
@@ -1528,17 +1711,17 @@ export default function ProfilePage() {
 
       {/* SHEET: CHỌN ẢNH ĐẠI DIỆN */}
       {isAvatarSheetOpen && (
-        <div 
+        <div
           onClick={() => setIsAvatarSheetOpen(false)}
           className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex flex-col justify-end"
         >
-          <div 
+          <div
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-t-[32px] p-5 shadow-2xl sheet-transition space-y-2.5 text-xs font-semibold max-w-[430px] w-full mx-auto animate-in slide-in-from-bottom duration-300"
           >
             <div className="w-12 h-1.5 bg-slate-200 rounded-full mx-auto mb-3" />
             <h4 className="text-center font-bold text-slate-900 mb-3 text-sm">Ảnh đại diện</h4>
-            
+
             <button
               onClick={() => {
                 setIsAvatarSheetOpen(false);
@@ -1552,7 +1735,7 @@ export default function ProfilePage() {
               </div>
               <span className="font-semibold text-slate-800 text-[13px]">Chụp ảnh mới</span>
             </button>
-            
+
             <button
               onClick={() => {
                 fileInputRef.current?.click();
@@ -1743,6 +1926,8 @@ export default function ProfilePage() {
         </div>
       )}
 
+
+
       {/* DIALOG: XÁC NHẬN ĐĂNG XUẤT */}
       {isLogoutModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-6">
@@ -1772,99 +1957,6 @@ export default function ProfilePage() {
         </div>
       )}
 
-      {/* BOTTOM SHEET / MODAL: CHÍNH SÁCH & QUY ĐỊNH */}
-      {isPolicyModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex flex-col justify-end">
-          <div className="bg-white rounded-t-[32px] p-5 shadow-2xl sheet-transition max-h-[85%] overflow-y-auto max-w-[430px] w-full mx-auto animate-in slide-in-from-bottom duration-300">
-            <div className="w-12 h-1.5 bg-slate-200 rounded-full mx-auto mb-4" />
-            
-            {/* Header */}
-            <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 text-primary flex items-center justify-center">
-                  <ShieldCheck className="w-4 h-4 text-primary" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Chính sách & Quy định</h3>
-                  <p className="text-[10px] text-slate-400">Nền tảng đỗ xe thông minh EZ-Space</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsPolicyModalOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:bg-slate-200 transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Policy Items */}
-            <div className="space-y-3 text-xs">
-              {/* Policy 1: Đặt cọc & Giữ chỗ */}
-              <div className="bg-blue-50/60 rounded-2xl p-3.5 border border-blue-100/80">
-                <div className="flex items-center space-x-2 text-primary font-bold mb-1">
-                  <span className="w-5 h-5 rounded-full bg-primary text-white text-[10px] flex items-center justify-center">1</span>
-                  <span className="text-xs">Đặt cọc & Giữ chỗ độc quyền</span>
-                </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed pl-7">
-                  Người dùng đặt cọc <strong>50.000₫/lượt</strong> để giữ chỗ. Vị trí đỗ bạn chọn sẽ được khóa độc quyền trong <strong>10 phút</strong>, đảm bảo không có phương tiện khác đỗ vào.
-                </p>
-              </div>
-
-              {/* Policy 2: Thời hạn đến bãi */}
-              <div className="bg-amber-50/60 rounded-2xl p-3.5 border border-amber-100/80">
-                <div className="flex items-center space-x-2 text-amber-700 font-bold mb-1">
-                  <span className="w-5 h-5 rounded-full bg-amber-600 text-white text-[10px] flex items-center justify-center">2</span>
-                  <span className="text-xs">Thời hạn 20 phút di chuyển đến bãi</span>
-                </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed pl-7">
-                  Bạn có <strong>20 phút</strong> kể từ khi đặt cọc thành công để đến bãi xe và quét mã QR check-in tại cổng barie. Quá 20 phút không check-in, hệ thống sẽ tự động giải phóng vị trí.
-                </p>
-              </div>
-
-              {/* Policy 3: Hoàn cọc 100% */}
-              <div className="bg-emerald-50/60 rounded-2xl p-3.5 border border-emerald-100/80">
-                <div className="flex items-center space-x-2 text-emerald-700 font-bold mb-1">
-                  <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] flex items-center justify-center">3</span>
-                  <span className="text-xs">Hoàn cọc 100% trong 5 phút đầu</span>
-                </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed pl-7">
-                  Nếu bạn thay đổi lịch trình và chủ động bấm hủy giữ chỗ trong vòng <strong>5 phút đầu tiên</strong>, toàn bộ <strong>100% tiền cọc (50.000₫)</strong> sẽ được hoàn tự động về ví/ngân hàng.
-                </p>
-              </div>
-
-              {/* Policy 4: Quy chuẩn an toàn bãi đỗ */}
-              <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80">
-                <div className="flex items-center space-x-2 text-slate-800 font-bold mb-1">
-                  <span className="w-5 h-5 rounded-full bg-slate-700 text-white text-[10px] flex items-center justify-center">4</span>
-                  <span className="text-xs">Quy tắc đỗ xe & Sạc điện EV</span>
-                </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed pl-7">
-                  Vui lòng đỗ đúng vạch kẻ và đúng chủng loại xe (SUV, Sedan, xe điện EV). Đối với xe điện sạc nhanh, vui lòng di chuyển xe ra khỏi trụ sạc sau khi đã sạc đủ pin để nhường chỗ cho tài xế khác.
-                </p>
-              </div>
-
-              {/* Policy 5: Bảo mật thông tin */}
-              <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80">
-                <div className="flex items-center space-x-2 text-slate-800 font-bold mb-1">
-                  <span className="w-5 h-5 rounded-full bg-slate-700 text-white text-[10px] flex items-center justify-center">5</span>
-                  <span className="text-xs">Bảo mật thông tin & Hỗ trợ</span>
-                </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed pl-7">
-                  Biển số xe, số điện thoại và lịch sử đỗ xe được bảo mật tuyệt đối theo chuẩn SSL. Mọi sự cố phát sinh tại bãi đỗ đều được tổng đài <strong>1900 6868</strong> hỗ trợ giải quyết 24/7.
-                </p>
-              </div>
-            </div>
-
-            {/* Nút đóng */}
-            <button
-              onClick={() => setIsPolicyModalOpen(false)}
-              className="mt-5 w-full py-3 bg-primary text-white font-bold rounded-2xl shadow-md hover:bg-primary-dark transition text-xs cursor-pointer"
-            >
-              Tôi đã hiểu & đồng ý
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

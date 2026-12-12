@@ -20,14 +20,106 @@ import {
   X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { getLotByIdApi, getReservationByIdApi, kioskScanInApi, kioskScanOutApi, releaseSpotApi } from "@/lib/api";
-import { lots } from "@/lib/mock/lots";
+import { getLotByIdApi, getReservationByIdApi, getRelocationOptionsApi, releaseSpotApi, cancelReservationApi, requestOccupiedSlotRefundApi, switchReservationSlotApi, type RelocationOption } from "@/lib/api";
+import { findFallbackLot } from "@/lib/mock/lots";
+import { calculateDetailedFee } from "@/lib/pricing";
 import { useStore } from "@/store";
+import { formatBookingTime } from "@/lib/booking-time";
 
 const DEPOSIT = 50_000;
-const money = (n: number) => Math.max(0, n).toLocaleString("vi-VN") + "đ";
+const HH_MM_REGEX = /^\d{1,2}:\d{2}$/;
+const money = (n: number) => Math.max(0, Math.round(n)).toLocaleString("vi-VN") + "đ";
 const timer = (sec: number) =>
   `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+
+const formatClockTime = (value?: string | number | null): string | null => {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (HH_MM_REGEX.test(trimmed)) {
+      const [h, m] = trimmed.split(":");
+      return `${h.padStart(2, "0")}:${m.padStart(2, "0")}`;
+    }
+  }
+  const date = new Date(value);
+  if (isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+};
+
+const formatDateDMY = (value?: string | number | Date | null): string | null => {
+  if (value === undefined || value === null || value === "") return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (isNaN(date.getTime())) return null;
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const year = date.getFullYear();
+  return `${day}/${month}/${year}`;
+};
+
+const resolveDateObj = (
+  raw?: string | number | null,
+  fallbackBaseMs?: number,
+  addDay = false
+): Date | null => {
+  if (raw !== undefined && raw !== null && raw !== "") {
+    if (typeof raw === "string" && HH_MM_REGEX.test(raw.trim())) {
+      const [h, m] = raw.trim().split(":").map(Number);
+      const base = new Date(fallbackBaseMs || Date.now());
+      base.setHours(h, m, 0, 0);
+      if (addDay) base.setDate(base.getDate() + 1);
+      return base;
+    }
+    const parsed = new Date(raw);
+    if (!isNaN(parsed.getTime())) return parsed;
+  }
+  return null;
+};
+
+const computeParkingDuration = (
+  startRaw?: string | null,
+  endRaw?: string | null,
+  fallbackHours = 2
+): { hours: number; isNextDay: boolean } => {
+  if (startRaw && endRaw) {
+    const sStr = startRaw.trim();
+    const eStr = endRaw.trim();
+
+    if (HH_MM_REGEX.test(sStr) && HH_MM_REGEX.test(eStr)) {
+      const [sH, sM] = sStr.split(":").map(Number);
+      const [eH, eM] = eStr.split(":").map(Number);
+      const startTotal = sH * 60 + sM;
+      let endTotal = eH * 60 + eM;
+      let isNextDay = false;
+      if (endTotal <= startTotal) {
+        endTotal += 24 * 60;
+        isNextDay = true;
+      }
+      const hours = Math.max(1, Math.ceil((endTotal - startTotal) / 60));
+      return { hours, isNextDay };
+    }
+
+    const startDate = new Date(sStr);
+    const endDate = new Date(eStr);
+    if (!isNaN(startDate.getTime()) && !isNaN(endDate.getTime())) {
+      const diffMs = endDate.getTime() - startDate.getTime();
+      if (diffMs > 0) {
+        const totalMinutes = Math.round(diffMs / 60000);
+        const hours = Math.max(1, Math.ceil(totalMinutes / 60));
+        const isNextDay =
+          startDate.getFullYear() !== endDate.getFullYear() ||
+          startDate.getMonth() !== endDate.getMonth() ||
+          startDate.getDate() !== endDate.getDate();
+        return { hours, isNextDay };
+      }
+    }
+  }
+
+  return { hours: Math.max(1, fallbackHours || 2), isNextDay: false };
+};
 
 export default function TicketPage() {
   const { id } = useParams<{ id: string }>();
@@ -36,16 +128,16 @@ export default function TicketPage() {
   const activeBooking = useStore((s) => s.activeBooking);
   const history = useStore((s) => s.history);
   const vehicles = useStore((s) => s.vehicles);
-  const markEntered = useStore((s) => s.markEntered);
-  const markCompleted = useStore((s) => s.markCompleted);
   const markExpired = useStore((s) => s.markExpired);
   const cancelBooking = useStore((s) => s.cancelBooking);
+  const updateWalletBalance = useStore((s) => s.updateWalletBalance);
   const addToast = useStore((s) => s.addToast);
   const isDemo = useStore((s) => s.isDemo);
 
   const [dbBooking, setDbBooking] = useState<any | null>(null);
   const [isLoadingDb, setIsLoadingDb] = useState(false);
-  const [isScanning, setIsScanning] = useState(false);
+  const [relocation, setRelocation] = useState<{ originalSlot: string; options: RelocationOption[] } | null>(null);
+  const [moving, setMoving] = useState(false);
 
   // Fetch real reservation detail & QR from PostgreSQL Database
   const fetchDbReservation = async () => {
@@ -70,49 +162,49 @@ export default function TicketPage() {
   // Merge DB booking or Fallback to Store
   const booking = dbBooking
     ? {
-        id: `EZ-${dbBooking.id}`,
-        backendId: dbBooking.id,
-        lotId: String(dbBooking.parking_lot_id),
-        spotId: dbBooking.slot_code,
-        vehicleId: String(dbBooking.vehicle_id || ""),
-        status: dbBooking.status,
-        holdExpiresAt: dbBooking.hold_expires_at ? new Date(dbBooking.hold_expires_at).getTime() : 0,
-        arrivalExpiresAt: dbBooking.arrival_expires_at ? new Date(dbBooking.arrival_expires_at).getTime() : 0,
-        startTime: dbBooking.start_time,
-        endTime: dbBooking.expected_end_time,
-        estimatedHours: 2,
-        createdAt: new Date(dbBooking.created_at).getTime(),
-        depositAmount: Number(dbBooking.deposit_amount) || DEPOSIT,
-        hourlyRate: Number(dbBooking.hourly_rate) || 20000,
-        totalAmount: Number(dbBooking.total_amount) || 40000,
-        qrPayload: dbBooking.qr_payload,
-        licensePlate: dbBooking.license_plate,
-        vehicleType: dbBooking.vehicle_type,
-        vehicleName: dbBooking.vehicle_name,
-        lotName: dbBooking.lot_name,
-        lotAddress: dbBooking.lot_address,
-        latitude: dbBooking.latitude,
-        longitude: dbBooking.longitude,
-        checkInAt: dbBooking.check_in_at,
-        checkOutAt: dbBooking.check_out_at,
-      }
+      id: `EZ-${dbBooking.id}`,
+      backendId: dbBooking.id,
+      lotId: String(dbBooking.parking_lot_id),
+      spotId: dbBooking.slot_code,
+      vehicleId: String(dbBooking.vehicle_id || ""),
+      status: dbBooking.status,
+      holdExpiresAt: dbBooking.hold_expires_at ? new Date(dbBooking.hold_expires_at).getTime() : 0,
+      arrivalExpiresAt: dbBooking.arrival_expires_at ? new Date(dbBooking.arrival_expires_at).getTime() : 0,
+      startTime: dbBooking.start_time,
+      endTime: dbBooking.expected_end_time,
+      estimatedHours: computeParkingDuration(dbBooking.start_time, dbBooking.expected_end_time, 2).hours,
+      createdAt: new Date(dbBooking.created_at).getTime(),
+      depositAmount: Number(dbBooking.deposit_amount) || DEPOSIT,
+      hourlyRate: Number(dbBooking.hourly_rate) || 20000,
+      totalAmount: dbBooking.total_amount != null ? Number(dbBooking.total_amount) : undefined,
+      qrPayload: dbBooking.qr_payload,
+      licensePlate: dbBooking.license_plate,
+      vehicleType: dbBooking.vehicle_type,
+      vehicleName: dbBooking.vehicle_name,
+      lotName: dbBooking.lot_name,
+      lotAddress: dbBooking.lot_address,
+      latitude: dbBooking.latitude,
+      longitude: dbBooking.longitude,
+      checkInAt: dbBooking.check_in_at,
+      checkOutAt: dbBooking.check_out_at,
+    }
     : activeBooking?.id === id || String(activeBooking?.backendId) === id
-    ? activeBooking
-    : history.find((item) => item.id === id || String(item.backendId) === id);
+      ? activeBooking
+      : history.find((item) => item.id === id || String(item.backendId) === id);
 
   const vehicle = dbBooking
     ? {
-        plate: dbBooking.license_plate || "43A-123.45",
-        type: dbBooking.vehicle_type || "SUV",
-        name: dbBooking.vehicle_name || "Xe của bạn",
-      }
+      plate: dbBooking.license_plate || "43A-123.45",
+      type: dbBooking.vehicle_type || "SUV",
+      name: dbBooking.vehicle_name || "Xe của bạn",
+    }
     : vehicles.find((v) => v.id === booking?.vehicleId) || {
-        plate: "43A-123.45",
-        type: "SUV",
-        name: "Xe của bạn",
-      };
+      plate: "43A-123.45",
+      type: "SUV",
+      name: "Xe của bạn",
+    };
 
-  const fallback = lots.find((l) => l.id === booking?.lotId) || lots[0];
+  const fallback = findFallbackLot(booking?.lotId);
 
   const [lot, setLot] = useState({
     name: dbBooking?.lot_name || fallback.name,
@@ -128,6 +220,54 @@ export default function TicketPage() {
   const [showHelp, setShowHelp] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
   const [expandLate, setExpandLate] = useState(false);
+
+  const reservationKey = booking?.backendId || booking?.id;
+  const bookingStatus = booking?.status;
+  const bookingStart = booking?.startTime;
+  const arrivalExpiry = booking?.arrivalExpiresAt;
+  useEffect(() => {
+    if (bookingStatus !== "paid" || !reservationKey || !user?.token) return;
+    let cancelled = false;
+    const check = async () => {
+      if (!bookingStart || Date.now() < new Date(bookingStart).getTime() ||
+        !arrivalExpiry || Date.now() > arrivalExpiry) return;
+      try {
+        const result = await getRelocationOptionsApi(reservationKey, user.token);
+        if (!cancelled && result.success) setRelocation(result.data?.needsMove ? {
+          originalSlot: result.data.originalSlot, options: result.data.options,
+        } : null);
+      } catch { /* Thử lại khi lần làm mới tiếp theo chạy. */ }
+    };
+    void check();
+    const timerId = window.setInterval(() => void check(), 10000);
+    return () => { cancelled = true; window.clearInterval(timerId); };
+  }, [reservationKey, bookingStatus, bookingStart, arrivalExpiry, user?.token]);
+
+  const moveToSlot = async (slot: RelocationOption) => {
+    if (!reservationKey || moving) return;
+    setMoving(true);
+    try {
+      const result = await switchReservationSlotApi(reservationKey, slot.id, user?.token);
+      if (!result.success) { addToast(result.message || "Không đổi được ô", "error"); return; }
+      addToast(`Đã chuyển vé sang ô ${result.data?.slot_code || slot.code}`, "success");
+      setRelocation(null);
+      await fetchDbReservation();
+    } catch { addToast("Không kết nối được máy chủ để đổi ô", "error"); }
+    finally { setMoving(false); }
+  };
+
+  const requestRefund = async () => {
+    if (!reservationKey || moving) return;
+    setMoving(true);
+    try {
+      const result = await requestOccupiedSlotRefundApi(reservationKey, user?.token);
+      if (!result.success) { addToast(result.message || "Không gửi được yêu cầu hoàn cọc", "error"); return; }
+      addToast("Đã gửi yêu cầu hoàn cọc. Tiền chưa được chuyển tự động; nhân viên sẽ đối soát.", "info");
+      useStore.getState().releaseSpot();
+      router.replace("/lich-su");
+    } catch { addToast("Không kết nối được máy chủ để yêu cầu hoàn cọc", "error"); }
+    finally { setMoving(false); }
+  };
 
   useEffect(() => {
     if (dbBooking) {
@@ -149,7 +289,7 @@ export default function TicketPage() {
 
   useEffect(() => {
     if (!booking?.lotId) return;
-    const base = lots.find((l) => l.id === booking.lotId) || lots[0];
+    const base = findFallbackLot(booking.lotId);
     setLot({
       name: base.name,
       address: base.address,
@@ -206,80 +346,79 @@ export default function TicketPage() {
     );
   }
 
-  const validQR = booking.status === "paid" || booking.status === "entered";
+  const qrOpensAt = new Date(booking.startTime).getTime() - 20 * 60_000;
+  const beforeQrWindow = booking.status === "paid" && now < qrOpensAt;
+  const showQR = booking.status === "entered" || (booking.status === "paid" && now <= (booking.arrivalExpiresAt || 0));
+  const validQR = showQR && !beforeQrWindow;
   const remaining =
     booking.status === "paid" ? Math.max(0, Math.ceil(((booking.arrivalExpiresAt || 0) - now) / 1000)) : 0;
   const qrPayload =
     dbBooking?.qr_payload ||
     `EZPARKING-DEMO-TICKET|ID=${booking.id}|LOT=${booking.lotId}|SPOT=${booking.spotId}|VEHICLE=${vehicle?.plate || "UNKNOWN"}`;
-  const total = lot.price * (booking.estimatedHours || 2);
 
-  const handleScanIn = async () => {
-    setIsScanning(true);
-    try {
-      const resId = dbBooking?.id || booking?.backendId || booking?.id;
-      const res = await kioskScanInApi(
-        {
-          ticket_code: String(booking?.id || `EZ-${resId}`),
-          reservation_id: typeof resId === "number" ? resId : parseInt(String(resId).replace(/^[eE][zZ]-/, ""), 10),
-          parking_lot_id: dbBooking?.parking_lot_id || booking?.lotId || 1,
-        },
-        user?.token
-      );
-
-      if (res.success) {
-        addToast("Barrier đã mở! Xe check-in vào bãi thành công.", "success");
-        markEntered();
-        await fetchDbReservation();
-      } else {
-        addToast(res.message || "Quét mã vào bãi thất bại", "error");
-      }
-    } catch {
-      addToast("Lỗi kết nối máy quét barrier", "error");
-    } finally {
-      setIsScanning(false);
-    }
-  };
-
-  const handleScanOut = async () => {
-    setIsScanning(true);
-    try {
-      const resId = dbBooking?.id || booking?.backendId || booking?.id;
-      const res = await kioskScanOutApi(
-        {
-          ticket_code: String(booking?.id || `EZ-${resId}`),
-          reservation_id: typeof resId === "number" ? resId : parseInt(String(resId).replace(/^[eE][zZ]-/, ""), 10),
-          parking_lot_id: dbBooking?.parking_lot_id || booking?.lotId || 1,
-          slot_code: dbBooking?.slot_code || booking?.spotId,
-        },
-        user?.token
-      );
-
-      if (res.success) {
-        addToast("Barrier đã mở! Xe check-out ra bãi thành công. Ô đỗ đã được giải phóng.", "success");
-        markCompleted();
-        await fetchDbReservation();
-      } else {
-        addToast(res.message || "Quét mã ra bãi thất bại", "error");
-      }
-    } catch {
-      addToast("Lỗi kết nối máy quét barrier", "error");
-    } finally {
-      setIsScanning(false);
-    }
-  };
+  const startTimeFormatted = formatClockTime(booking.startTime);
+  const endTimeFormatted = formatClockTime(booking.endTime);
+  const parkingDuration = computeParkingDuration(
+    booking.startTime,
+    booking.endTime,
+    booking.estimatedHours || 2
+  );
+  const billableHours = parkingDuration.hours;
+  const createdTimeFormatted = formatClockTime(booking.createdAt);
+  const createdDateFormatted = formatDateDMY(booking.createdAt);
+  const arrivalTimeFormatted = formatClockTime(booking.arrivalExpiresAt);
+  const arrivalDateFormatted = formatDateDMY(booking.arrivalExpiresAt);
+  const startDateObj = resolveDateObj(booking.startTime, booking.createdAt);
+  const endDateObj = resolveDateObj(booking.endTime, booking.createdAt, parkingDuration.isNextDay);
+  const startDateFormatted = formatDateDMY(startDateObj);
+  const endDateFormatted = formatDateDMY(endDateObj);
+  const parkingDateRange =
+    startDateFormatted && endDateFormatted
+      ? startDateFormatted === endDateFormatted
+        ? startDateFormatted
+        : `${startDateFormatted} → ${endDateFormatted}`
+      : startDateFormatted || createdDateFormatted;
+  const depositAmount = dbBooking ? Number(dbBooking.deposit_amount) || DEPOSIT : DEPOSIT;
+  const startRefDate = startDateObj || new Date(booking.createdAt || Date.now());
+  const estimatedFeeDetails = calculateDetailedFee(
+    booking.lotId,
+    startTimeFormatted || "",
+    billableHours,
+    lot.price,
+    startRefDate
+  );
+  const isCompletedWithActualTotal =
+    booking.status === "completed" && Number(dbBooking?.total_amount) > 0;
+  const total = isCompletedWithActualTotal
+    ? Number(dbBooking.total_amount)
+    : estimatedFeeDetails.totalFee;
+  const remainingFee = Math.max(0, total - depositAmount);
+  const estimatedRefund = Math.max(0, depositAmount - total);
 
   const handleCancelBooking = async () => {
     try {
       const resId = dbBooking?.id || booking?.backendId || booking?.id;
       if (resId) {
-        await releaseSpotApi(resId, user?.token);
+        const cancelRes = await cancelReservationApi(resId, user?.token);
+        if (cancelRes && cancelRes.success) {
+          if (cancelRes.data?.refunded) {
+            const refundAmt = Number(cancelRes.data.refund_amount || 50000);
+            updateWalletBalance(refundAmt);
+            addToast(`Đã hủy vé thành công! Tiền cọc ${refundAmt.toLocaleString("vi-VN")}đ đã được hoàn vào Ví EZ-Space của bạn.`, "success");
+          } else {
+            addToast(cancelRes.message || "Đã hủy đơn đặt chỗ thành công.", "info");
+          }
+        } else {
+          await releaseSpotApi(resId, user?.token);
+          addToast("Đã hủy đơn đặt chỗ.", "info");
+        }
       }
       cancelBooking();
-      addToast("Đã hủy đơn đặt chỗ và giải phóng ô đỗ trên CSDL.", "info");
+      setShowCancel(false);
       router.replace("/lich-su");
     } catch {
       cancelBooking();
+      setShowCancel(false);
       router.replace("/lich-su");
     }
   };
@@ -332,50 +471,29 @@ export default function TicketPage() {
     booking.status === "paid"
       ? "ĐÃ ĐẶT CỌC"
       : booking.status === "entered"
-      ? "ĐÃ CHECK-IN"
-      : booking.status === "completed"
-      ? "ĐÃ HOÀN THÀNH"
-      : booking.status === "cancelled"
-      ? "ĐÃ HỦY"
-      : booking.status === "forfeited"
-      ? "HẾT HẠN"
-      : "CHƯA THANH TOÁN";
+        ? "ĐÃ CHECK-IN"
+        : booking.status === "completed"
+          ? "ĐÃ HOÀN THÀNH"
+          : booking.status === "cancelled"
+            ? "ĐÃ HỦY"
+            : booking.status === "refunded"
+              ? "ĐÃ HOÀN CỌC"
+              : booking.status === "forfeited"
+                ? "HẾT HẠN"
+                : "CHƯA THANH TOÁN";
 
   return (
     <div className="h-full flex flex-col bg-[#f1f5f9] text-slate-900 overflow-hidden">
-      {/* 1. Header cố định phía trên */}
-      <header className="shrink-0 bg-white sticky top-0 z-20 px-4 py-3 flex justify-between items-center border-b border-slate-100 shadow-xs">
-        <button
-          aria-label="Quay lại"
-          onClick={() => router.push(booking.status === "paid" ? "/kham-pha" : "/lich-su")}
-          className="w-9 h-9 rounded-full bg-slate-100 grid place-items-center active:scale-95 transition-transform"
-        >
-          <ArrowLeft size={19} />
-        </button>
-        <div className="text-center">
-          <h1 className="font-extrabold text-base">Vé vào bãi</h1>
-          <p className="text-[11px] text-slate-500">Đưa mã QR cho nhân viên quét tại cổng</p>
-        </div>
-        <button
-          aria-label="Trợ giúp"
-          onClick={() => setShowHelp(true)}
-          className="w-9 h-9 rounded-full bg-slate-100 grid place-items-center active:scale-95 transition-transform"
-        >
-          <CircleHelp size={18} />
-        </button>
-      </header>
-
-      {/* 2. Thân nội dung cuộn (kéo lên kéo xuống thoải mái) */}
+      {/* 1. Thân nội dung cuộn (kéo lên kéo xuống thoải mái) */}
       <div className="flex-1 overflow-y-auto px-4 pt-4 pb-4 space-y-4 no-scrollbar">
         {/* Card trạng thái & Countdown */}
         <div
-          className={`${
-            booking.status === "paid"
-              ? "bg-blue-50 border-blue-100"
-              : booking.status === "entered"
+          className={`${booking.status === "paid"
+            ? "bg-blue-50 border-blue-100"
+            : booking.status === "entered"
               ? "bg-emerald-50 border-emerald-100"
               : "bg-slate-200 border-slate-300"
-          } border rounded-2xl p-4 flex items-center gap-3`}
+            } border rounded-2xl p-4 flex items-center gap-3`}
         >
           <div className="w-11 h-11 rounded-full bg-white grid place-items-center text-blue-600 shrink-0">
             <Clock3 size={23} />
@@ -384,18 +502,17 @@ export default function TicketPage() {
             <div className="flex gap-1.5 items-center flex-wrap">
               <span className="text-[10px] font-black bg-blue-600 text-white rounded-md px-2 py-1">{statusText}</span>
               {booking.status === "paid" && (
-                <span className="text-base font-black tabular-nums text-blue-700">{timer(remaining)}</span>
+                <span className="text-base font-black tabular-nums text-blue-700">{beforeQrWindow ? "Chưa đến giờ quét" : timer(remaining)}</span>
               )}
             </div>
             <p className="text-xs font-extrabold mt-1">
               {booking.status === "paid"
-                ? `Đến bãi trước ${new Date(booking.arrivalExpiresAt || 0).toLocaleTimeString("vi-VN", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}`
+                ? beforeQrWindow
+                  ? `Quét vào bãi từ ${new Date(qrOpensAt).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
+                  : `Đến bãi trước ${new Date(booking.arrivalExpiresAt || 0).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
                 : booking.status === "entered"
-                ? "Xe đã được xác nhận vào bãi"
-                : "Vé không còn dùng để vào bãi"}
+                  ? "Xe đã được xác nhận vào bãi"
+                  : "Vé không còn dùng để vào bãi"}
             </p>
             <p className="text-[11px] text-slate-500 mt-0.5">
               {booking.status === "paid"
@@ -415,21 +532,18 @@ export default function TicketPage() {
               <QrCode size={17} /> MÃ QR VÀO CỔNG
             </div>
             <p className="text-[11px] text-slate-500 mt-1">
-              {validQR ? "Mở mã tại thanh chắn barrier" : "Chỉ khả dụng khi vé còn hiệu lực"}
+              {beforeQrWindow ? "Mã vé đã có; quét được từ 20 phút trước giờ vào" : validQR ? "Mở mã tại thanh chắn barrier" : "Chỉ khả dụng khi vé còn hiệu lực"}
             </p>
             <button
               onClick={() => setFullscreen(true)}
               title="Phóng to mã QR"
-              disabled={!validQR}
-              className={`mx-auto my-4 bg-white p-3 border-2 rounded-2xl relative ${
-                validQR ? "border-blue-600" : "border-slate-200 opacity-30"
-              }`}
+              disabled={!showQR}
+              className={`mx-auto my-4 bg-white p-3 border-2 rounded-2xl relative ${validQR ? "border-blue-600" : beforeQrWindow ? "border-amber-400" : "border-slate-200 opacity-30"
+                }`}
               id="ticket-qr"
             >
-              <QRCodeSVG value={qrPayload} size={216} marginSize={1} fgColor="#0f172a" />
-              <span className="absolute -bottom-3 left-1/2 -translate-x-1/2 bg-blue-600 text-white text-[10px] rounded-full px-3 py-1 whitespace-nowrap">
-                Nhấn để phóng to
-              </span>
+              {showQR ? <QRCodeSVG value={qrPayload} size={216} marginSize={1} fgColor="#0f172a" /> : <div className="w-[216px] h-[216px] grid place-items-center text-xs text-slate-500 text-center">Mã QR đã hết hiệu lực</div>}
+              {showQR && <span className="absolute -bottom-3 left-1/2 -translate-x-1/2 bg-blue-600 text-white text-[10px] rounded-full px-3 py-1 whitespace-nowrap">Nhấn để phóng to</span>}
             </button>
             <div className="mt-6 flex justify-center gap-1.5 items-center">
               <strong className="text-lg tracking-wider font-black font-mono">{booking.id}</strong>
@@ -443,6 +557,7 @@ export default function TicketPage() {
             <div className="flex gap-2 mt-3">
               <button
                 onClick={saveQR}
+                disabled={!showQR}
                 className="flex-1 rounded-xl bg-slate-100 py-2 text-xs font-bold flex items-center justify-center gap-1 active:scale-95 transition-transform"
               >
                 <Download size={15} /> Lưu mã
@@ -491,34 +606,50 @@ export default function TicketPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <span className="text-slate-500">Giờ đặt chỗ</span>
-                <p className="font-bold mt-1">
-                  {new Date(booking.createdAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}
-                </p>
-              </div>
-              <div>
-                <span className="text-slate-500">Thời gian đỗ</span>
-                <p className="font-bold mt-1">
-                  {booking.startTime && booking.endTime
-                    ? `${booking.startTime} - ${booking.endTime}`
+            <div className="text-xs">
+              <span className="text-slate-500">Thời gian đỗ</span>
+              <p className="font-bold text-sm text-slate-900 mt-1">
+                {startTimeFormatted && endTimeFormatted
+                  ? `${startTimeFormatted} - ${endTimeFormatted}`
+                  : booking.startTime && booking.endTime
+                    ? `${formatClockTime(booking.startTime)} - ${formatClockTime(booking.endTime)}`
                     : `${booking.estimatedHours || 2} giờ`}
-                </p>
-              </div>
+              </p>
+              {parkingDateRange && (
+                <p className="text-xs text-slate-600 mt-0.5">{parkingDateRange}</p>
+              )}
             </div>
 
             <div className="border-t border-slate-100 pt-3 text-xs space-y-2">
               <div className="flex justify-between">
+                <span className="text-slate-500">
+                  {isCompletedWithActualTotal
+                    ? "Tổng phí đỗ thực tế"
+                    : `Tổng phí dự kiến (${billableHours} giờ)`}
+                </span>
+                <b className="text-slate-800">{money(total)}</b>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-slate-500">Cọc đã thanh toán</span>
                 <b className="text-emerald-700">
-                  {["paid", "entered", "completed"].includes(booking.status) ? money(DEPOSIT) : "Chưa thanh toán"}
+                  {["paid", "entered", "completed"].includes(booking.status)
+                    ? money(depositAmount)
+                    : "Chưa thanh toán"}
                 </b>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Phí còn lại ước tính</span>
-                <b>{money(Math.max(0, total - DEPOSIT))}</b>
+                <span className="text-slate-500">
+                  {isCompletedWithActualTotal ? "Phí thanh toán thêm" : "Phí còn lại ước tính"}
+                </span>
+                <b>{money(remainingFee)}</b>
               </div>
+              {!isCompletedWithActualTotal &&
+                estimatedRefund > 0 &&
+                ["paid", "entered"].includes(booking.status) && (
+                  <p className="text-[11px] text-slate-400">
+                    Tiền cọc đã đủ trả phí dự kiến (dự kiến hoàn lại {money(estimatedRefund)} khi ra bãi nếu đúng thời gian).
+                  </p>
+                )}
             </div>
           </div>
         </section>
@@ -539,87 +670,52 @@ export default function TicketPage() {
           </p>
         )}
 
-        {/* Kiosk Barrier Scanner Simulator (Nối trực tiếp CSDL PostgreSQL) */}
-        {booking.status === "paid" && (
-          <div className="bg-slate-900 text-white rounded-2xl p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-extrabold flex items-center gap-1.5 text-white">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                Cổng Barrier Vào (Check-in Kiosk)
-              </h3>
-              <span className="text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-800/80 px-2 py-0.5 rounded-full font-mono">
-                CSDL Live
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed">
-              Mô phỏng máy quét tại barrier cổng vào: Kiểm tra mã vé trên Backend, mở barie, lưu phiên đỗ vào CSDL.
-            </p>
-            <button
-              onClick={handleScanIn}
-              disabled={isScanning}
-              className="w-full bg-emerald-600 hover:bg-emerald-700 py-3 rounded-xl text-xs font-bold active:scale-95 transition-transform flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/30 disabled:opacity-50"
-            >
-              <QrCode size={16} />
-              <span>{isScanning ? "Đang gửi tín hiệu máy quét..." : "Giả lập quét QR qua Barie vào bãi"}</span>
-            </button>
-          </div>
-        )}
-
-        {booking.status === "entered" && (
-          <div className="bg-slate-900 text-white rounded-2xl p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-extrabold flex items-center gap-1.5 text-white">
-                <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-                Cổng Barrier Ra (Check-out Kiosk)
-              </h3>
-              <span className="text-[10px] bg-blue-950 text-blue-300 border border-blue-800/80 px-2 py-0.5 rounded-full font-mono">
-                CSDL Live
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed">
-              Mô phỏng quét mã tại barie ra: Tính tổng phí, kết thúc phiên đỗ, nhả ô trống về sẵn sàng trên CSDL.
-            </p>
-            <button
-              onClick={handleScanOut}
-              disabled={isScanning}
-              className="w-full bg-blue-600 hover:bg-blue-700 py-3 rounded-xl text-xs font-bold active:scale-95 transition-transform flex items-center justify-center gap-2 shadow-lg shadow-blue-900/30 disabled:opacity-50"
-            >
-              <QrCode size={16} />
-              <span>{isScanning ? "Đang xử lý kết thúc lượt đỗ..." : "Giả lập quét QR qua Barie ra bãi"}</span>
-            </button>
-          </div>
+        {booking.status === "paid" && relocation && (
+          <section role="alert" className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-4 space-y-3 text-sm">
+            <p className="font-extrabold text-rose-800">Ô {relocation.originalSlot} vẫn còn xe của lượt trước</p>
+            {relocation.options.length ? <>
+              <p className="text-slate-700">Bãi có ô cùng loại và cùng mức giá. Chọn ô mới để cập nhật vé trước khi quét vào:</p>
+              <div className="flex flex-wrap gap-2">{relocation.options.map((slot) => <button key={slot.id} type="button" disabled={moving} onClick={() => void moveToSlot(slot)} className="rounded-xl bg-blue-600 px-4 py-2 text-white font-bold disabled:opacity-50">Đồng ý chuyển sang {slot.code}</button>)}</div>
+            </> : <>
+              <p className="text-slate-700">Hiện không có ô tương đương. Gửi yêu cầu hoàn cọc ngay, không cần chờ ô cũ.</p>
+              <button type="button" disabled={moving} onClick={() => void requestRefund()} className="rounded-xl bg-rose-600 px-4 py-2 text-white font-bold disabled:opacity-50">Yêu cầu hoàn cọc</button>
+              <p className="text-xs text-rose-700">Hệ thống ghi yêu cầu để nhân viên đối soát; tiền chưa được hoàn tự động.</p>
+            </>}
+          </section>
         )}
       </div>
 
-      {/* 3. Khung 3 nút cố định LUÔN Ở DƯỚI CÙNG (không bị cuộn mất) */}
-      <div className="shrink-0 bg-white border-t border-slate-200/90 px-4 py-3 space-y-2 z-20 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] pb-[calc(14px+env(safe-area-inset-bottom))]">
-        {/* Nút 1: Dẫn đường đến bãi (Đi thẳng vào Google Maps) */}
-        {validQR && (
-          <button
-            onClick={openGoogleMaps}
-            className="w-full rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white py-3.5 font-extrabold flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all"
-          >
-            <Navigation size={18} /> Dẫn đường đến bãi <ArrowRight size={17} />
-          </button>
-        )}
+      {/* 2. Khung 3 nút cố định LUÔN Ở DƯỚI CÙNG (không bị cuộn mất) */}
+      <div className="shrink-0 bg-white border-t border-slate-200/90 px-5 py-3.5 z-20 shadow-[0_-4px_20px_rgba(0,0,0,0.06)]">
+        <div className="w-full max-w-[360px] mx-auto flex flex-col items-center gap-2.5">
+          {/* Nút 1: Dẫn đường đến bãi (Đi thẳng vào Google Maps) */}
+          {validQR && (
+            <button
+              onClick={openGoogleMaps}
+              className="w-full rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white py-3.5 font-extrabold flex items-center justify-center gap-2 shadow-md shadow-blue-500/20 transition-all"
+            >
+              <Navigation size={18} /> Dẫn đường đến bãi <ArrowRight size={17} />
+            </button>
+          )}
 
-        {/* Nút 2: Trợ giúp */}
-        <button
-          onClick={() => setShowHelp(true)}
-          className="w-full bg-white hover:bg-slate-50 active:scale-[0.99] rounded-2xl border border-slate-200 py-3 text-blue-700 font-bold flex items-center justify-center gap-2 transition-all text-sm"
-        >
-          <CircleHelp size={17} /> Trợ giúp
-        </button>
-
-        {/* Nút 3: Hủy đặt chỗ */}
-        {booking.status === "paid" && (
+          {/* Nút 2: Trợ giúp */}
           <button
-            onClick={() => setShowCancel(true)}
-            className="block mx-auto pt-1 pb-0.5 text-xs font-semibold text-rose-500 hover:text-rose-700 active:scale-95 transition-transform"
+            onClick={() => setShowHelp(true)}
+            className="w-full bg-white hover:bg-slate-50 active:scale-[0.99] rounded-2xl border border-slate-200 py-3 text-blue-700 font-bold flex items-center justify-center gap-2 transition-all text-sm"
           >
-            Hủy đặt chỗ
+            <CircleHelp size={17} /> Trợ giúp
           </button>
-        )}
+
+          {/* Nút 3: Hủy đặt chỗ */}
+          {booking.status === "paid" && (
+            <button
+              onClick={() => setShowCancel(true)}
+              className="w-full py-1 text-center text-xs font-semibold text-rose-500 hover:text-rose-700 active:scale-95 transition-transform"
+            >
+              Hủy đặt chỗ
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Fullscreen QR Modal */}
@@ -651,7 +747,7 @@ export default function TicketPage() {
       {showRules && (
         <Popup title="Quy định giữ chỗ và tiền cọc" close={() => setShowRules(false)}>
           <p>
-            Thời hạn đến bãi được tính từ lúc thanh toán thành công và thể hiện trên vé. Quá hạn, ô đỗ có thể được nhả và
+            Thời hạn đến bãi được tính từ giờ vào đã đặt và thể hiện trên vé. Có thể quét sớm tối đa 20 phút nếu ô đã trống. Quá hạn, ô đỗ có thể được nhả và
             tiền cọc có thể bị mất. Tiền cọc được khấu trừ vào phí gửi xe khi thanh toán cuối cùng.
           </p>
           <p className="mt-3">Đây là quy trình mô phỏng trong đồ án, chưa phải điều khoản của một bãi xe thật.</p>
@@ -668,19 +764,36 @@ export default function TicketPage() {
       )}
 
       {showCancel && (
-        <Popup title="Bạn muốn hủy đặt chỗ?" close={() => setShowCancel(false)}>
-          <p>
-            Hủy sẽ nhả ô đỗ và lưu kết quả vào lịch sử. Điều kiện hoàn cọc trong đồ án được mô phỏng theo thời gian đặt.
-          </p>
-          <div className="flex gap-3 mt-5">
-            <button className="flex-1 rounded-xl bg-slate-100 py-3 font-bold" onClick={() => setShowCancel(false)}>
-              Ở lại
+        <Popup title="Xác nhận hủy vé & Hoàn cọc" close={() => setShowCancel(false)}>
+          <div className="space-y-3 text-sm text-slate-700">
+            <p className="leading-relaxed">
+              Bạn đang yêu cầu hủy đơn đặt chỗ tại <strong>{lot.name}</strong> (Ô <strong>{booking.spotId}</strong>).
+            </p>
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1">
+              <div className="flex justify-between items-center text-xs font-semibold text-emerald-800">
+                <span>Số tiền hoàn trả:</span>
+                <span className="text-base font-extrabold text-emerald-600">50.000đ</span>
+              </div>
+              <p className="text-[11px] text-emerald-700">
+                Tiền cọc sẽ được hoàn tức thì vào <strong>Ví EZ-Space</strong> của bạn. Bạn có thể rút về tài khoản ngân hàng liên kết hoặc dùng để đặt chỗ lần sau.
+              </p>
+            </div>
+            <p className="text-xs text-slate-500">
+              * Ô đỗ sẽ được giải phóng ngay lập tức trên hệ thống cho tài xế khác.
+            </p>
+          </div>
+          <div className="flex gap-2.5 mt-4">
+            <button
+              className="flex-1 rounded-xl bg-slate-100 text-slate-700 py-3 font-semibold text-xs active:scale-95 transition-transform"
+              onClick={() => setShowCancel(false)}
+            >
+              Giữ lại vé
             </button>
             <button
-              className="flex-1 rounded-xl bg-rose-600 text-white py-3 font-bold active:scale-95 transition-transform"
+              className="flex-1 rounded-xl bg-rose-600 text-white py-3 font-bold text-xs shadow-md shadow-rose-200 active:scale-95 transition-transform"
               onClick={handleCancelBooking}
             >
-              Hủy đặt
+              Xác nhận hủy & Hoàn 50k
             </button>
           </div>
         </Popup>

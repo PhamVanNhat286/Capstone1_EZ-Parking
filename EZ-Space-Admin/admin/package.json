@@ -1,0 +1,19 @@
+{
+  "name": "ez-space-admin",
+  "version": "4.0.0",
+  "private": true,
+  "description": "EZ-Space Smart Parking Admin Portal (Node.js + Express & Next.js)",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev": "node scripts/run-all.cjs dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "start": "node scripts/run-all.cjs start",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck",
+    "test": "npm --prefix backend test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

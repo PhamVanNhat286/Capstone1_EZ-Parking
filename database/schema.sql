@@ -64,6 +64,8 @@ CREATE TYPE reservation_status AS ENUM (
 
 CREATE TYPE payment_provider AS ENUM (
     'vnpay',
+    'bank',
+    'wallet',
     'momo',
     'card'
 );
@@ -117,6 +119,7 @@ CREATE TABLE users (
     role            user_role       NOT NULL DEFAULT 'customer',
     status          user_status     NOT NULL DEFAULT 'active',
     avatar_url      TEXT,
+    wallet_balance  DECIMAL(12,2)   NOT NULL DEFAULT 0,
     created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
 
@@ -349,7 +352,7 @@ CREATE TABLE manager_history (
 CREATE INDEX idx_manager_history_lot ON manager_history (parking_lot_id);
 
 -- =============================================================
--- 5. OTP VERIFICATION TABLE
+-- 5. EXTENDED PLATFORM TABLES (OTP, AI CHAT, WALLET & GATEWAYS)
 -- =============================================================
 
 -- 5.1 Bang luu ma OTP xac thuc email
@@ -365,19 +368,18 @@ CREATE TABLE email_otps (
 );
 
 COMMENT ON TABLE  email_otps IS 'Luu tru ma OTP gui qua email. Thay the Redis bang PostgreSQL TTL thu cong.';
-COMMENT ON COLUMN email_otps.purpose   IS 'Muc dich dung ma OTP: FORGOT_PASSWORD, VERIFY_EMAIL, REGISTER.';
-COMMENT ON COLUMN email_otps.attempts  IS 'So lan nguoi dung nhap sai. Qua 5 lan se khoa ma nay.';
+COMMENT ON COLUMN email_otps.purpose    IS 'Muc dich dung ma OTP: FORGOT_PASSWORD, VERIFY_EMAIL, REGISTER.';
+COMMENT ON COLUMN email_otps.attempts   IS 'So lan nguoi dung nhap sai. Qua 5 lan se khoa ma nay.';
 COMMENT ON COLUMN email_otps.expires_at IS 'Thoi diem het han (tao + 5 phut). Backend tu kiem tra.';
 
 CREATE INDEX idx_email_otps_email_purpose ON email_otps (email, purpose);
 CREATE INDEX idx_email_otps_expires       ON email_otps (expires_at) WHERE is_used = FALSE;
 
--- =============================================================
--- 5.8 BẢNG LƯU TRỮ LỊCH SỬ CHAT TRỢ LÝ AI (ĐỒNG BỘ ĐA THIẾT BỊ)
-CREATE TABLE IF NOT EXISTS chat_messages (
+-- 5.2 Bang luu tru lich su chat tro ly AI (dong bo da thiet bi)
+CREATE TABLE chat_messages (
     id          BIGSERIAL       PRIMARY KEY,
     user_id     BIGINT          NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role        VARCHAR(20)     NOT NULL, -- 'user' | 'ai'
+    role        VARCHAR(20)     NOT NULL,   -- 'user' | 'ai'
     message     TEXT            NOT NULL,
     cards       JSONB           DEFAULT '[]'::jsonb,
     chips       JSONB           DEFAULT '[]'::jsonb,
@@ -385,7 +387,90 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 
 COMMENT ON TABLE chat_messages IS 'Luu tru toan bo lich su hoi dap voi AI cua tung user de dong bo xuyen suot moi thiet bi va trinh duyet.';
-CREATE INDEX IF NOT EXISTS idx_chat_messages_user_created ON chat_messages (user_id, created_at ASC);
+
+CREATE INDEX idx_chat_messages_user_created ON chat_messages (user_id, created_at ASC);
+
+-- 5.3 Bang luu tru giao dich Vi EZ-Space (nap / hoan coc / thanh toan / rut tien)
+CREATE TABLE wallet_transactions (
+    id              BIGSERIAL       PRIMARY KEY,
+    user_id         BIGINT          NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    amount          DECIMAL(12,2)   NOT NULL,
+    type            VARCHAR(30)     NOT NULL,   -- 'REFUND' | 'WITHDRAW' | 'PAYMENT' | 'TOPUP'
+    status          VARCHAR(20)     NOT NULL DEFAULT 'success',
+    description     VARCHAR(255),
+    bank_name       VARCHAR(100),
+    account_number  VARCHAR(50),
+    account_name    VARCHAR(100),
+    created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW()
+);
+
+COMMENT ON TABLE wallet_transactions IS 'Lich su bien dong so du vi dien tu EZ-Space (hoan coc tu dong, thanh toan coc, rut ve tai khoan ngan hang).';
+
+CREATE INDEX idx_wallet_transactions_user ON wallet_transactions (user_id, created_at DESC);
+
+-- 5.4 Bang tai khoan ngan hang lien ket cua nguoi dung (phuc vu rut tien vi)
+CREATE TABLE user_bank_accounts (
+    id              BIGSERIAL       PRIMARY KEY,
+    user_id         BIGINT          NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type            VARCHAR(20)     NOT NULL DEFAULT 'banking',
+    bank_name       VARCHAR(100)    NOT NULL,
+    account_number  VARCHAR(50)     NOT NULL,
+    account_name    VARCHAR(100)    NOT NULL,
+    branch          VARCHAR(100),
+    is_default      BOOLEAN         NOT NULL DEFAULT FALSE,
+    created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW()
+);
+
+COMMENT ON TABLE user_bank_accounts IS 'Tai khoan ngan hang da lien ket cua nguoi dung; chan trung lap cap (bank_name, account_number) tren toan he thong.';
+
+CREATE UNIQUE INDEX idx_user_bank_unique_bank_stk
+    ON user_bank_accounts (LOWER(TRIM(bank_name)), LOWER(TRIM(account_number)));
+CREATE INDEX idx_user_bank_accounts_user
+    ON user_bank_accounts (user_id);
+
+-- 5.5 Bang doi soat phien thanh toan VNPay Sandbox
+CREATE TABLE vnpay_payment_attempts (
+    txn_ref         VARCHAR(100)    PRIMARY KEY,
+    booking_id      VARCHAR(64)     NOT NULL,
+    amount_vnd      INTEGER         NOT NULL CHECK (amount_vnd > 0),
+    status          VARCHAR(16)     NOT NULL DEFAULT 'pending',
+    transaction_no  VARCHAR(100),
+    bank_code       VARCHAR(30),
+    created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    confirmed_at    TIMESTAMPTZ,
+
+    CONSTRAINT vnpay_payment_attempts_status_check
+        CHECK (status IN ('pending', 'success', 'failed', 'late'))
+);
+
+COMMENT ON TABLE vnpay_payment_attempts IS 'Theo doi va doi soat cac luot thanh toan coc qua cong VNPay Sandbox.';
+
+CREATE INDEX idx_vnpay_payment_booking ON vnpay_payment_attempts (booking_id);
+
+-- 5.6 Bang doi soat phien chuyen khoan ngan hang (VietQR / SePay Webhook)
+CREATE TABLE bank_payment_attempts (
+    attempt_id              VARCHAR(24)     PRIMARY KEY,
+    booking_id              VARCHAR(64)     NOT NULL,
+    transfer_code           VARCHAR(20)     NOT NULL UNIQUE,
+    account_number          VARCHAR(32)     NOT NULL,
+    bank_bin                VARCHAR(6),
+    bank_name               VARCHAR(255),
+    account_name            VARCHAR(255),
+    amount_vnd              INTEGER         NOT NULL CHECK (amount_vnd > 0),
+    status                  VARCHAR(16)     NOT NULL DEFAULT 'pending',
+    sepay_transaction_id    VARCHAR(64)     UNIQUE,
+    created_at              TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    expires_at              TIMESTAMPTZ     NOT NULL DEFAULT (NOW() + INTERVAL '10 minutes'),
+    confirmed_at            TIMESTAMPTZ,
+
+    CONSTRAINT bank_payment_attempts_status_check
+        CHECK (status IN ('pending', 'success', 'late'))
+);
+
+COMMENT ON TABLE bank_payment_attempts IS 'Theo doi ma chuyen khoan VietQR va doi soat giao dich tu dong qua SePay webhook.';
+
+CREATE INDEX idx_bank_payment_booking ON bank_payment_attempts (booking_id);
 
 -- =============================================================
 -- 6. AUTO updated_at TRIGGER
@@ -404,7 +489,8 @@ DECLARE
 BEGIN
     FOREACH t IN ARRAY ARRAY[
         'users', 'vehicles', 'parking_lots', 'slots',
-        'pricing_rules', 'reservations', 'payments', 'parking_sessions'
+        'pricing_rules', 'reservations', 'payments', 'parking_sessions',
+        'user_bank_accounts'
     ]
     LOOP
         EXECUTE FORMAT(

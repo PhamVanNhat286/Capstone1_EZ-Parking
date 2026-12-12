@@ -3,16 +3,27 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-export const pool = new Pool({
-  host: process.env.DB_HOST || "localhost",
-  port: Number(process.env.DB_PORT) || 5432,
-  user: process.env.DB_USER || "postgres",
-  password: process.env.DB_PASSWORD || "postgres",
-  database: process.env.DB_NAME || "postgres",
-  max: 20,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000,
-});
+export const pool = new Pool(
+  process.env.DATABASE_URL
+    ? {
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false },
+        max: 10,
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 10000,
+      }
+    : {
+        host: process.env.DB_HOST || "localhost",
+        port: Number(process.env.DB_PORT) || 5432,
+        user: process.env.DB_USER || "postgres",
+        password: process.env.DB_PASSWORD || "postgres",
+        database: process.env.DB_NAME || "ez_space",
+        ssl: process.env.DB_SSL === "true" ? { rejectUnauthorized: false } : false,
+        max: 20,
+        idleTimeoutMillis: 30000,
+        connectionTimeoutMillis: 5000,
+      }
+);
 
 // Helper query function
 export const query = (text: string, params?: any[]) => pool.query(text, params);
@@ -96,6 +107,41 @@ export const initDbTables = async () => {
         created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_chat_messages_user_created ON chat_messages (user_id, created_at ASC);
+
+      -- Đảm bảo ví EZ-Space và lịch sử giao dịch ví tồn tại
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_balance DECIMAL(12,2) NOT NULL DEFAULT 0;
+
+      CREATE TABLE IF NOT EXISTS wallet_transactions (
+        id              BIGSERIAL       PRIMARY KEY,
+        user_id         BIGINT          NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        amount          DECIMAL(12,2)   NOT NULL,
+        type            VARCHAR(30)     NOT NULL, -- 'REFUND' | 'WITHDRAW' | 'PAYMENT' | 'TOPUP'
+        status          VARCHAR(20)     NOT NULL DEFAULT 'success',
+        description     VARCHAR(255),
+        bank_name       VARCHAR(100),
+        account_number  VARCHAR(50),
+        account_name    VARCHAR(100),
+        created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_wallet_transactions_user ON wallet_transactions (user_id, created_at DESC);
+
+      -- Đảm bảo bảng user_bank_accounts tồn tại: không cho phép trùng cặp (bank_name + account_number) trên toàn hệ thống
+      CREATE TABLE IF NOT EXISTS user_bank_accounts (
+        id              BIGSERIAL       PRIMARY KEY,
+        user_id         BIGINT          NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        type            VARCHAR(20)     NOT NULL DEFAULT 'banking',
+        bank_name       VARCHAR(100)    NOT NULL,
+        account_number  VARCHAR(50)     NOT NULL,
+        account_name    VARCHAR(100)    NOT NULL,
+        branch          VARCHAR(100),
+        is_default      BOOLEAN         NOT NULL DEFAULT FALSE,
+        created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+        updated_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW()
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_user_bank_unique_bank_stk 
+        ON user_bank_accounts (LOWER(TRIM(bank_name)), LOWER(TRIM(account_number)));
+      CREATE INDEX IF NOT EXISTS idx_user_bank_accounts_user 
+        ON user_bank_accounts (user_id);
     `);
     console.log("[Database] Core tables verified successfully.");
   } catch (error) {

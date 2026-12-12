@@ -25,24 +25,43 @@ import {
   ShieldCheck,
   CreditCard,
   Plus,
+  AlertCircle,
 } from "lucide-react";
 import { clsx } from "clsx";
 import { useStore, AIMessage, getUserChatKey } from "@/store";
 import { lots, Lot } from "@/lib/mock/lots";
 import {
   getLotsApi,
+  getLotSlotsApi,
+  holdSpotApi,
   getChatHistoryApi,
   saveChatMessageApi,
   syncChatHistoryApi,
   clearChatHistoryApi,
 } from "@/lib/api";
 import { getFallbackResponse, calculateDistance } from "@/lib/ai/fallback";
+import { getCurrentLotRate } from "@/lib/pricing";
 
-const PRESET_LOCATIONS = [
-  { label: "15 Lê Duẩn (Hải Châu)", latitude: 16.0718, longitude: 108.2222 },
-  { label: "Chân Cầu Rồng (Sơn Trà)", latitude: 16.061, longitude: 108.227 },
-  { label: "Sân bay Đà Nẵng (Ga T1)", latitude: 16.0538, longitude: 108.1995 },
-];
+const LEGACY_LOT_ALIASES: Record<string, string> = {
+  "hai-chau-a": "1",
+  "cau-rong": "2",
+  "san-bay-t1": "3",
+  "1": "hai-chau-a",
+  "2": "cau-rong",
+  "3": "san-bay-t1",
+};
+
+function findLotByCardId(list: Lot[], rawLotId: string): Lot | undefined {
+  if (!rawLotId || list.length === 0) return list[0];
+  const direct = list.find((l) => l.id === rawLotId);
+  if (direct) return direct;
+  const alias = LEGACY_LOT_ALIASES[rawLotId.toLowerCase()];
+  if (alias) {
+    const byAlias = list.find((l) => l.id === alias);
+    if (byAlias) return byAlias;
+  }
+  return list[0];
+}
 
 function AIContent() {
   const router = useRouter();
@@ -51,6 +70,7 @@ function AIContent() {
   // Store
   const user = useStore((s) => s.user);
   const vehicles = useStore((s) => s.vehicles);
+  const activeBooking = useStore((s) => s.activeBooking);
   const aiMessages = useStore((s) => s.aiMessages);
   const addAiMessage = useStore((s) => s.addAiMessage);
   const clearAiMessages = useStore((s) => s.clearAiMessages);
@@ -63,12 +83,26 @@ function AIContent() {
     type: "SUV",
   };
 
-  // Real lots from API
+  // Real lots from API (tự động đồng bộ khi mở trang và khi chuyển tab quay lại)
   const [lotsList, setLotsList] = useState<Lot[]>(lots);
+  const refreshLiveLots = async () => {
+    const data = await getLotsApi().catch(() => []);
+    if (data && data.length > 0) setLotsList(data);
+    return data;
+  };
   useEffect(() => {
-    getLotsApi().then((data) => {
-      if (data && data.length > 0) setLotsList(data);
-    });
+    void refreshLiveLots();
+    const onFocus = () => {
+      if (document.visibilityState === "visible") {
+        void refreshLiveLots();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
   }, []);
 
   // Quản lý trạng thái đang tải lịch sử từ Database Backend
@@ -141,73 +175,189 @@ function AIContent() {
 
   // User location (GPS)
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number; label?: string } | null>(null);
+  const [gpsReady, setGpsReady] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [gpsDenied, setGpsDenied] = useState(false);
+  const [showGpsHelpModal, setShowGpsHelpModal] = useState(false);
 
   // Booking confirmation modal
   const [bookingModal, setBookingModal] = useState<{
     lotId: string;
     lotName: string;
     slotCode: string;
+    slotDbId?: number;
     deposit: number;
   } | null>(null);
+  const [isHoldingSpot, setIsHoldingSpot] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Auto GPS on mount
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const storedDenial = sessionStorage.getItem("ezspace_gps_denied") === "true";
-      if (storedDenial) setGpsDenied(true);
-
-      if (navigator.permissions && navigator.permissions.query) {
-        navigator.permissions
-          .query({ name: "geolocation" as PermissionName })
-          .then((p) => {
-            if (p.state === "denied") {
-              setGpsDenied(true);
-              sessionStorage.setItem("ezspace_gps_denied", "true");
-            } else if (p.state === "granted") {
-              setGpsDenied(false);
-              sessionStorage.removeItem("ezspace_gps_denied");
-            }
-            p.onchange = () => {
-              if (p.state === "denied") {
-                setGpsDenied(true);
-                sessionStorage.setItem("ezspace_gps_denied", "true");
-              } else if (p.state === "granted") {
-                setGpsDenied(false);
-                sessionStorage.removeItem("ezspace_gps_denied");
-              }
-            };
-          })
-          .catch(() => { });
-      }
-
-      if (navigator.geolocation && !userLocation) {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            setUserLocation({
-              latitude: pos.coords.latitude,
-              longitude: pos.coords.longitude,
-              label: "GPS của bạn",
-            });
-            setGpsDenied(false);
-            sessionStorage.removeItem("ezspace_gps_denied");
-          },
-          (err) => {
-            if (err.code === err.PERMISSION_DENIED) {
-              setGpsDenied(true);
-              sessionStorage.setItem("ezspace_gps_denied", "true");
-            }
-          },
-          { enableHighAccuracy: true, timeout: 5000 }
-        );
-      }
+  // Hàm lấy toạ độ thực tế từ browser
+  const fetchRealPosition = (isInteractive = false) => {
+    if (!navigator.geolocation) {
+      if (isInteractive) addToast("Trình duyệt không hỗ trợ định vị GPS", "error");
+      return;
     }
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setIsLocating(false);
+        const latitude = pos.coords.latitude;
+        const longitude = pos.coords.longitude;
+        setUserLocation({
+          latitude,
+          longitude,
+          label: "GPS của bạn",
+        });
+        setGpsDenied(false);
+        try {
+          const coordsStr = JSON.stringify({ lat: latitude, lng: longitude });
+          sessionStorage.setItem("ez_gps_coords", coordsStr);
+          sessionStorage.setItem("ez_gps_status", "active");
+          localStorage.setItem("ez_gps_coords", coordsStr);
+          localStorage.setItem("ez_gps_status", "active");
+          sessionStorage.removeItem("ezspace_gps_denied");
+        } catch {}
+        if (isInteractive) {
+          addToast("Đã định vị thành công!", "success");
+        }
+      },
+      (err) => {
+        setIsLocating(false);
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsDenied(true);
+          setUserLocation(null);
+          try {
+            sessionStorage.setItem("ez_gps_status", "denied");
+            sessionStorage.removeItem("ez_gps_coords");
+            localStorage.setItem("ez_gps_status", "denied");
+            localStorage.removeItem("ez_gps_coords");
+            sessionStorage.setItem("ezspace_gps_denied", "true");
+          } catch {}
+          if (isInteractive) {
+            setShowGpsHelpModal(true);
+          }
+        } else {
+          if (isInteractive) {
+            addToast("Không thể lấy toạ độ GPS hiện tại, vui lòng thử lại", "info");
+          }
+        }
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+    );
+  };
+
+  // Kiểm tra quyền GPS thực tế từ browser
+  const checkAndRequestGps = (userAction = false) => {
+    if (typeof window === "undefined" || !navigator.geolocation) {
+      if (userAction) addToast("Trình duyệt không hỗ trợ định vị GPS", "error");
+      return;
+    }
+
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions
+        .query({ name: "geolocation" as any })
+        .then((permissionStatus) => {
+          // Lắng nghe thay đổi quyền khi user bật/tắt trong cài đặt trình duyệt
+          permissionStatus.onchange = () => {
+            if (permissionStatus.state === "granted") {
+              fetchRealPosition(false);
+            } else if (permissionStatus.state === "denied") {
+              setUserLocation(null);
+              setGpsDenied(true);
+              try {
+                localStorage.removeItem("ez_gps_coords");
+                sessionStorage.removeItem("ez_gps_coords");
+                localStorage.setItem("ez_gps_status", "denied");
+                sessionStorage.setItem("ez_gps_status", "denied");
+              } catch {}
+            }
+          };
+
+          if (permissionStatus.state === "granted") {
+            fetchRealPosition(false);
+          } else if (permissionStatus.state === "prompt") {
+            // Trình duyệt đang chờ hỏi quyền -> Kích hoạt hỏi quyền
+            fetchRealPosition(userAction);
+          } else if (permissionStatus.state === "denied") {
+            // Đang bị tắt / chặn trên trình duyệt
+            setUserLocation(null);
+            setGpsDenied(true);
+            try {
+              localStorage.removeItem("ez_gps_coords");
+              sessionStorage.removeItem("ez_gps_coords");
+              localStorage.setItem("ez_gps_status", "denied");
+              sessionStorage.setItem("ez_gps_status", "denied");
+            } catch {}
+            if (userAction) {
+              setShowGpsHelpModal(true);
+            }
+          }
+        })
+        .catch(() => {
+          fetchRealPosition(userAction);
+        });
+    } else {
+      fetchRealPosition(userAction);
+    }
+  };
+
+  // Khởi động: đọc ngay toạ độ GPS đã lưu từ trang Khám phá (nếu có), sau đó đồng bộ ngầm
+  useEffect(() => {
+    try {
+      const status = sessionStorage.getItem("ez_gps_status") || localStorage.getItem("ez_gps_status");
+      const savedCoords = sessionStorage.getItem("ez_gps_coords") || localStorage.getItem("ez_gps_coords");
+      if (status === "active" && savedCoords) {
+        const parsed = JSON.parse(savedCoords);
+        if (typeof parsed?.lat === "number" && typeof parsed?.lng === "number") {
+          setUserLocation({
+            latitude: parsed.lat,
+            longitude: parsed.lng,
+            label: "GPS của bạn",
+          });
+          setGpsDenied(false);
+          setGpsReady(true);
+          checkAndRequestGps(false);
+          return;
+        }
+      }
+      if (status === "denied") {
+        setUserLocation(null);
+        setGpsDenied(true);
+        setGpsReady(true);
+        return;
+      }
+    } catch {}
+    setGpsReady(true);
+    checkAndRequestGps(false);
   }, []);
+
+  // Theo dõi vị trí liên tục khi GPS đang bật để tự cập nhật theo di chuyển
+  const isGpsTracking = Boolean(userLocation) && !gpsDenied;
+  useEffect(() => {
+    if (!isGpsTracking || typeof window === "undefined" || !navigator.geolocation) return;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const latitude = pos.coords.latitude;
+        const longitude = pos.coords.longitude;
+        setUserLocation({ latitude, longitude, label: "GPS của bạn" });
+        try {
+          const coordsStr = JSON.stringify({ lat: latitude, lng: longitude });
+          sessionStorage.setItem("ez_gps_coords", coordsStr);
+          sessionStorage.setItem("ez_gps_status", "active");
+          localStorage.setItem("ez_gps_coords", coordsStr);
+          localStorage.setItem("ez_gps_status", "active");
+        } catch {}
+      },
+      () => {},
+      { enableHighAccuracy: false, maximumAge: 15000, timeout: 10000 }
+    );
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [isGpsTracking]);
 
   // Auto scroll to bottom
   const scrollToBottom = () => {
@@ -297,29 +447,7 @@ function AIContent() {
   };
 
   const handleGetLocation = () => {
-    if (!navigator.geolocation) {
-      addToast("Trình duyệt không hỗ trợ định vị GPS", "error");
-      return;
-    }
-    setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLocation({
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          label: "GPS hiện tại",
-        });
-        setIsLocating(false);
-        setShowLocationPicker(false);
-        addToast("Đã cập nhật vị trí GPS của bạn!", "success");
-      },
-      (err) => {
-        setIsLocating(false);
-        setShowLocationPicker(true);
-        addToast("Không lấy được GPS, bạn có thể chọn điểm mẫu bên dưới", "info");
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
+    checkAndRequestGps(true);
   };
 
   // Pipeline simulation states
@@ -340,18 +468,33 @@ function AIContent() {
       if (!gpsDenied && typeof window !== "undefined" && navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
           (pos) => {
+            const latitude = pos.coords.latitude;
+            const longitude = pos.coords.longitude;
             setUserLocation({
-              latitude: pos.coords.latitude,
-              longitude: pos.coords.longitude,
+              latitude,
+              longitude,
               label: "GPS của bạn",
             });
             setGpsDenied(false);
-            sessionStorage.removeItem("ezspace_gps_denied");
+            try {
+              const coordsStr = JSON.stringify({ lat: latitude, lng: longitude });
+              sessionStorage.setItem("ez_gps_coords", coordsStr);
+              sessionStorage.setItem("ez_gps_status", "active");
+              localStorage.setItem("ez_gps_coords", coordsStr);
+              localStorage.setItem("ez_gps_status", "active");
+              sessionStorage.removeItem("ezspace_gps_denied");
+            } catch {}
           },
           (err) => {
             if (err.code === err.PERMISSION_DENIED) {
               setGpsDenied(true);
-              sessionStorage.setItem("ezspace_gps_denied", "true");
+              try {
+                sessionStorage.setItem("ez_gps_status", "denied");
+                sessionStorage.removeItem("ez_gps_coords");
+                localStorage.setItem("ez_gps_status", "denied");
+                localStorage.removeItem("ez_gps_coords");
+                sessionStorage.setItem("ezspace_gps_denied", "true");
+              } catch {}
             }
           },
           { enableHighAccuracy: true, timeout: 4000 }
@@ -386,16 +529,23 @@ function AIContent() {
     }, 400);
 
     try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: trimmed,
-          userLocation: userLocation
-            ? { latitude: userLocation.latitude, longitude: userLocation.longitude }
-            : undefined,
+      const [response, freshLots] = await Promise.all([
+        fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: trimmed,
+            userLocation: userLocation
+              ? { latitude: userLocation.latitude, longitude: userLocation.longitude }
+              : undefined,
+          }),
         }),
-      });
+        getLotsApi().catch(() => []),
+      ]);
+
+      if (freshLots && freshLots.length > 0) {
+        setLotsList(freshLots);
+      }
 
       clearInterval(stateInterval);
 
@@ -424,9 +574,13 @@ function AIContent() {
     } catch (err) {
       clearInterval(stateInterval);
       console.warn("Using fallback AI response:", err);
+      const latestLots = await getLotsApi().catch(() => []);
+      const effectiveLots = latestLots.length > 0 ? latestLots : lotsList;
+      if (latestLots.length > 0) setLotsList(latestLots);
       const res = getFallbackResponse(
         trimmed,
-        userLocation ? { latitude: userLocation.latitude, longitude: userLocation.longitude } : undefined
+        userLocation ? { latitude: userLocation.latitude, longitude: userLocation.longitude } : undefined,
+        effectiveLots
       );
       const aiMsg: AIMessage = {
         id: `ai-${Date.now()}`,
@@ -451,13 +605,96 @@ function AIContent() {
     }
   };
 
-  const handleConfirmBooking = () => {
-    if (!bookingModal) return;
-    holdSpot(bookingModal.lotId, bookingModal.slotCode, activeVehicle.id);
-    useStore.getState().clearToasts();
-    const targetSpot = bookingModal.slotCode;
-    setBookingModal(null);
-    router.push(`/dat-cho/${targetSpot}`);
+  const openQuickBookingModal = async (lot: Lot) => {
+    if (activeBooking && ["holding", "paid", "entered"].includes(activeBooking.status)) {
+      addToast("Bạn đang có một lượt đặt chỗ đang hoạt động!", "error");
+      return;
+    }
+
+    try {
+      const slots = await getLotSlotsApi(lot.id, user?.token);
+      const emptySlots = slots.filter((s: any) => s.status === "empty");
+      if (emptySlots.length === 0) {
+        addToast(`Hiện tại ${lot.name} đã hết ô trống!`, "error");
+        void refreshLiveLots();
+        return;
+      }
+
+      const vType = activeVehicle.type;
+      const preferred =
+        emptySlots.find((s: any) =>
+          vType === "EV" ? s.type === "ev" : vType === "SUV" ? s.type === "suv" : s.type === "sedan"
+        ) ||
+        emptySlots.find((s: any) =>
+          vType === "Sedan" ? s.type === "suv" : vType === "EV" ? s.type === "suv" || s.type === "sedan" : false
+        ) ||
+        emptySlots[0];
+
+      setBookingModal({
+        lotId: lot.id,
+        lotName: lot.name,
+        slotCode: preferred.id,
+        slotDbId: preferred.dbId,
+        deposit: 50000,
+      });
+    } catch {
+      router.push(`/bai/${lot.id}`);
+    }
+  };
+
+  const handleConfirmBooking = async () => {
+    if (!bookingModal || isHoldingSpot) return;
+    setIsHoldingSpot(true);
+    try {
+      const startObj = new Date();
+      const endObj = new Date(startObj.getTime() + 2 * 3600_000);
+      const startIso = startObj.toISOString();
+      const endIso = endObj.toISOString();
+      const numericVehicleId = /^\d+$/.test(String(activeVehicle.id)) ? Number(activeVehicle.id) : undefined;
+
+      const holdRes = await holdSpotApi({
+        parking_lot_id: bookingModal.lotId,
+        slot_id: bookingModal.slotDbId || bookingModal.slotCode,
+        vehicle_id: numericVehicleId,
+        estimated_hours: 2,
+        start_time: startIso,
+        expected_end_time: endIso,
+        token: user?.token,
+      });
+
+      if (holdRes.status === 409 || !holdRes.success) {
+        addToast(holdRes.message || `Ô ${bookingModal.slotCode} vừa có người giữ chỗ. Vui lòng thử lại!`, "error");
+        setBookingModal(null);
+        await refreshLiveLots();
+        return;
+      }
+
+      const serverReservationId = holdRes.data?.reservation_id;
+      const serverHoldExpiresAt = holdRes.data?.hold_expires_at
+        ? new Date(holdRes.data.hold_expires_at).getTime()
+        : undefined;
+      const targetSpot = holdRes.data?.slot_code || bookingModal.slotCode;
+
+      holdSpot(
+        bookingModal.lotId,
+        targetSpot,
+        activeVehicle.id,
+        Number(holdRes.data?.estimated_hours || 2),
+        String(holdRes.data?.start_time || startIso),
+        String(holdRes.data?.expected_end_time || endIso),
+        serverReservationId,
+        serverHoldExpiresAt
+      );
+
+      await refreshLiveLots();
+      useStore.getState().clearToasts();
+      setBookingModal(null);
+      router.push(`/dat-cho/${encodeURIComponent(targetSpot)}`);
+    } catch {
+      addToast("Không kết nối được máy chủ để giữ chỗ. Vui lòng thử lại!", "error");
+    } finally {
+      setIsHoldingSpot(false);
+    }
   };
 
   // Helper: Extract NLP Entity Chips from text
@@ -475,8 +712,6 @@ function AIContent() {
       chips.push(`🚙 SUV 7 chỗ (${activeVehicle.plate})`);
     } else if (q.includes("sedan") || q.includes("4 chỗ")) {
       chips.push("🚗 Sedan tiêu chuẩn");
-    } else if (q.includes("ev") || q.includes("sạc") || q.includes("điện")) {
-      chips.push("⚡ Sạc nhanh EV (60kW)");
     }
     return chips;
   };
@@ -529,68 +764,102 @@ function AIContent() {
         </div>
       </div>
 
-      {/* Location Picker Popover */}
+      {/* THÔNG BÁO BẬT GPS NGAY DƯỚI HEADER NẾU ĐANG TẮT GPS */}
+      {gpsReady && (!userLocation || gpsDenied) && (
+        <div className="mx-3 mt-2 p-2.5 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/90 rounded-2xl flex items-center justify-between gap-2 shadow-xs z-20 animate-in fade-in slide-in-from-top-1 duration-200">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <MapPin size={15} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-amber-900 truncate">Bạn đang tắt định vị GPS</p>
+              <p className="text-[10px] text-amber-700 truncate">Bật GPS để AI tìm bãi đỗ xe gần bạn nhất</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => checkAndRequestGps(true)}
+            className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-xs font-bold shrink-0 transition cursor-pointer shadow-xs"
+          >
+            Bật GPS
+          </button>
+        </div>
+      )}
+
+      {/* Location Picker Popover (Chỉ hiển thị trạng thái Bật / Tắt GPS) */}
       <AnimatePresence>
         {showLocationPicker && (
           <motion.div
-            initial={{ opacity: 0, y: -10 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="absolute top-28 right-4 left-4 bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-40 space-y-3"
+            exit={{ opacity: 0, y: 10 }}
+            className="absolute bottom-16 right-4 left-4 bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-40 space-y-3"
           >
             <div className="flex justify-between items-center pb-2 border-b border-slate-100">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                <Compass size={14} className="text-blue-600" /> Vị trí hỗ trợ AI
+                <Compass size={14} className="text-blue-600" /> Trạng thái định vị GPS
               </span>
               <button onClick={() => setShowLocationPicker(false)} className="text-slate-400 p-1 hover:text-slate-600">
                 <X size={16} />
               </button>
             </div>
 
-            <button
-              onClick={handleGetLocation}
-              disabled={isLocating}
-              className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white py-2.5 rounded-xl text-xs font-bold active:scale-95 transition shadow-sm"
+            <div
+              className={clsx(
+                "flex items-center justify-between px-3 py-2.5 rounded-xl border",
+                userLocation
+                  ? "bg-emerald-50/70 border-emerald-200 text-emerald-800"
+                  : "bg-slate-50 border-slate-200 text-slate-600"
+              )}
             >
-              {isLocating ? <Loader2 size={15} className="animate-spin" /> : <Navigation size={15} />}
-              {isLocating ? "Đang dò GPS..." : "Lấy vị trí GPS hiện tại"}
-            </button>
-
-            <div className="text-[11px] font-semibold text-slate-400 pt-1">Hoặc chọn điểm thử nghiệm:</div>
-            <div className="space-y-1.5">
-              {PRESET_LOCATIONS.map((loc) => (
-                <button
-                  key={loc.label}
-                  onClick={() => {
-                    setUserLocation(loc);
-                    setShowLocationPicker(false);
-                    addToast(`Đã chọn vị trí: ${loc.label}`, "info");
-                  }}
+              <div className="flex items-center gap-2">
+                <span
                   className={clsx(
-                    "w-full text-left px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between transition-colors",
-                    userLocation?.label === loc.label
-                      ? "bg-blue-50 text-blue-600 border border-blue-200"
-                      : "bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    "w-2.5 h-2.5 rounded-full shrink-0",
+                    userLocation ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
                   )}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <MapPin size={13} className="text-slate-400" />
-                    {loc.label}
-                  </span>
-                  {userLocation?.label === loc.label && <CheckCircle2 size={14} className="text-blue-600" />}
-                </button>
-              ))}
+                />
+                <div>
+                  <p className="text-xs font-extrabold">
+                    {userLocation ? "GPS đang bật" : "GPS đang tắt"}
+                  </p>
+                  <p className="text-[10px] opacity-80">
+                    {userLocation
+                      ? "AI đang dùng vị trí hiện tại của bạn"
+                      : "Bật GPS để AI gợi ý bãi đỗ gần nhất"}
+                  </p>
+                </div>
+              </div>
+              {userLocation && <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />}
             </div>
 
-            {userLocation && (
+            {userLocation ? (
               <button
+                type="button"
                 onClick={() => {
                   setUserLocation(null);
+                  setGpsDenied(true);
                   setShowLocationPicker(false);
+                  try {
+                    sessionStorage.setItem("ez_gps_status", "denied");
+                    sessionStorage.removeItem("ez_gps_coords");
+                    localStorage.setItem("ez_gps_status", "denied");
+                    localStorage.removeItem("ez_gps_coords");
+                  } catch {}
                 }}
-                className="w-full text-center text-xs font-bold text-rose-500 pt-1 hover:underline"
+                className="w-full py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold active:scale-95 transition"
               >
-                Hủy chia sẻ vị trí
+                Tắt GPS
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleGetLocation}
+                disabled={isLocating}
+                className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 to-blue-700 text-white py-2.5 rounded-xl text-xs font-bold active:scale-95 transition shadow-sm"
+              >
+                {isLocating ? <Loader2 size={15} className="animate-spin" /> : <Navigation size={15} />}
+                {isLocating ? "Đang dò GPS..." : "Bật định vị GPS"}
               </button>
             )}
           </motion.div>
@@ -631,16 +900,10 @@ function AIContent() {
 
             {/* QUICK SUGGESTIONS GRID (2x2) */}
             <div className="w-full mt-4">
-              <div className="flex items-center justify-between mb-2 px-1">
+              <div className="flex items-center mb-2 px-1">
                 <span className="text-[12px] font-bold text-slate-500 uppercase tracking-wider flex items-center">
                   <Sparkles size={14} className="mr-1 text-blue-500" />
                   Gợi ý nhanh
-                </span>
-                <span
-                  onClick={() => handleSend("Gợi ý các bãi đỗ xe tốt nhất tại Đà Nẵng")}
-                  className="text-[11px] text-blue-600 font-medium cursor-pointer hover:underline"
-                >
-                  Xem thêm
                 </span>
               </div>
 
@@ -717,25 +980,6 @@ function AIContent() {
           </div>
         )}
 
-        {/* GPS Permission Warning Banner */}
-        {gpsDenied && (
-          <div className="p-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center justify-between shadow-xs">
-            <div className="flex items-center gap-2">
-              <span className="text-sm">📍</span>
-              <span className="font-semibold text-[11px] leading-tight">
-                Cần bật GPS để xác định vị trí hiện tại của bạn
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={handleGetLocation}
-              className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-[10px] font-bold shrink-0 transition cursor-pointer"
-            >
-              Bật GPS
-            </button>
-          </div>
-        )}
-
         {/* MESSAGE STREAM CONTAINER */}
         <div className="space-y-4">
           <AnimatePresence>
@@ -804,8 +1048,10 @@ function AIContent() {
                         {msg.cards && msg.cards.length > 0 && (
                           <div className="w-full flex flex-col space-y-3 py-1">
                             {msg.cards.slice(0, 1).map((card, cIdx) => {
-                              const lot = lotsList.find((l) => l.id === card.lotId) || lotsList[0];
+                              const lot = findLotByCardId(lotsList, card.lotId);
+                              if (!lot) return null;
                               const isTop = cIdx === 0;
+                              const currentRate = getCurrentLotRate(lot.id, lot.price).rate;
 
                               let distanceText = "0.4 km • 3 phút";
                               if (userLocation && lot.latitude && lot.longitude) {
@@ -818,7 +1064,7 @@ function AIContent() {
                                 distanceText = `${dist} km • ${Math.max(1, Math.round(dist * 3))} phút`;
                               }
 
-                              const availableCount = lot.available?.total ?? 14;
+                              const availableCount = lot.available?.total ?? 0;
 
                               return (
                                 <div
@@ -845,7 +1091,7 @@ function AIContent() {
                                       </p>
                                     </div>
                                     <span className="text-[13px] font-extrabold text-blue-600">
-                                      {lot.price.toLocaleString("vi-VN")}đ
+                                      {currentRate.toLocaleString("vi-VN")}đ
                                       <span className="text-[10px] font-normal text-slate-400">/h</span>
                                     </span>
                                   </div>
@@ -883,14 +1129,7 @@ function AIContent() {
                                       Xem sơ đồ
                                     </Link>
                                     <button
-                                      onClick={() =>
-                                        setBookingModal({
-                                          lotId: lot.id,
-                                          lotName: lot.name,
-                                          slotCode: "A-03",
-                                          deposit: 30000,
-                                        })
-                                      }
+                                      onClick={() => void openQuickBookingModal(lot)}
                                       className="py-2 px-2 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold text-[11px] text-center shadow-sm hover:shadow active:scale-95 transition flex items-center justify-center space-x-1"
                                     >
                                       <ShieldCheck size={13} />
@@ -940,25 +1179,6 @@ function AIContent() {
       {/* ================= 4. INPUT BAR SECTION ================= */}
       <div className="relative z-20 px-3 py-2 bg-white/95 backdrop-blur-md border-t border-slate-200/80 shadow-[0_-4px_16px_rgba(0,0,0,0.03)] shrink-0">
 
-        {/* Smart Prompt Chips Bar */}
-        <div className="flex space-x-1.5 overflow-x-auto no-scrollbar pb-1.5">
-          {[
-            { label: "Trạm sạc EV", icon: "⚡", query: "Bãi nào có trạm sạc xe điện EV gần đây?" },
-            { label: "Gần Hải Châu", icon: "📍", query: "Tìm bãi đỗ xe gần khu vực Hải Châu" },
-            { label: "Có mái che", icon: "☂️", query: "Tìm bãi đỗ có mái che an toàn" },
-            { label: "Gửi qua đêm", icon: "🌙", query: "Biểu phí gửi xe ô tô qua đêm như thế nào?" },
-          ].map((chip) => (
-            <button
-              key={chip.label}
-              onClick={() => handleSend(chip.query)}
-              className="flex-shrink-0 px-2.5 py-1 bg-slate-100 hover:bg-blue-50 hover:text-blue-600 text-slate-600 rounded-full text-[11px] font-semibold border border-slate-200/70 transition-all active:scale-95 flex items-center gap-1"
-            >
-              <span>{chip.icon}</span>
-              <span>{chip.label}</span>
-            </button>
-          ))}
-        </div>
-
         {/* Chat Input Field */}
         <form
           onSubmit={(e) => {
@@ -997,6 +1217,21 @@ function AIContent() {
             />
           </div>
 
+          {/* Nút Định vị 📍 trên thanh chat */}
+          <button
+            type="button"
+            onClick={() => setShowLocationPicker((v) => !v)}
+            title={userLocation ? "GPS đang bật - Bấm để xem" : "GPS đang tắt - Bấm để bật"}
+            className={clsx(
+              "w-11 h-11 rounded-[14px] flex items-center justify-center transition-all shrink-0 active:scale-95 cursor-pointer border",
+              userLocation
+                ? "bg-blue-50 text-blue-600 border-blue-200 shadow-xs"
+                : "bg-amber-50 text-amber-600 border-amber-300 animate-pulse"
+            )}
+          >
+            <MapPin size={18} />
+          </button>
+
           {/* Send Button */}
           <button
             type="submit"
@@ -1032,7 +1267,7 @@ function AIContent() {
                     XÁC NHẬN QUA TRỢ LÝ AI
                   </span>
                   <h3 className="text-[18px] font-extrabold text-slate-900 mt-1">{bookingModal.lotName}</h3>
-                  <p className="text-[12px] text-slate-500 font-medium">Bãi A • Vị trí khuyến nghị tối ưu nhất</p>
+                  <p className="text-[12px] text-slate-500 font-medium">Vị trí khuyến nghị tối ưu nhất cho xe của bạn</p>
                 </div>
                 <button
                   onClick={() => setBookingModal(null)}
@@ -1083,17 +1318,73 @@ function AIContent() {
                   Để sau
                 </button>
                 <button
-                  onClick={handleConfirmBooking}
-                  className="py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 font-bold text-[13px] text-white shadow-md shadow-blue-500/20 active:scale-95 transition flex items-center justify-center space-x-1.5"
+                  onClick={() => void handleConfirmBooking()}
+                  disabled={isHoldingSpot}
+                  className="py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 font-bold text-[13px] text-white shadow-md shadow-blue-500/20 active:scale-95 transition flex items-center justify-center space-x-1.5 disabled:opacity-60"
                 >
                   <ShieldCheck size={16} />
-                  <span>Giữ chỗ 10 phút</span>
+                  <span>{isHoldingSpot ? "Đang giữ chỗ..." : "Giữ chỗ 10 phút"}</span>
                 </button>
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
+
+      {/* MODAL HƯỚNG DẪN BẬT GPS KHI TRÌNH DUYỆT BỊ CHẶN */}
+      {showGpsHelpModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+          onClick={() => setShowGpsHelpModal(false)}
+        >
+          <div
+            className="bg-white rounded-3xl p-5 max-w-sm w-full shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto">
+              <MapPin size={24} />
+            </div>
+            <div className="text-center space-y-1">
+              <h3 className="text-base font-extrabold text-slate-900">Cách bật lại định vị GPS</h3>
+              <p className="text-xs text-slate-500">
+                Quyền vị trí hiện đang bị tắt trên trình duyệt. Hãy làm theo 3 bước sau để AI tìm bãi gần bạn:
+              </p>
+            </div>
+
+            <div className="bg-slate-50 rounded-2xl p-3.5 space-y-2.5 text-xs text-slate-700 border border-slate-100">
+              <div className="flex items-start gap-2">
+                <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0 text-[10px]">1</span>
+                <span>Bấm vào biểu tượng <strong>Cài đặt trang web</strong> (hoặc ổ khóa 🔒 / 🎛️) ở đầu thanh địa chỉ trình duyệt.</span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0 text-[10px]">2</span>
+                <span>Chuyển quyền <strong>Vị trí (Location)</strong> sang <strong>Cho phép (Allow)</strong>.</span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 font-bold flex items-center justify-center shrink-0 text-[10px]">3</span>
+                <span>Bấm <strong>Tải lại trang</strong> bên dưới để hoàn tất.</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowGpsHelpModal(false)}
+                className="py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Để sau
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="py-2.5 rounded-xl bg-blue-600 text-xs font-bold text-white hover:bg-blue-700 shadow-sm cursor-pointer"
+              >
+                Tải lại trang
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

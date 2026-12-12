@@ -4,52 +4,51 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  ArrowDown, BatteryCharging, CarFront, Check, CheckCircle2,
-  ChevronLeft, ChevronRight, Clock3, Heart, MapPin, Minus, Plus,
-  RefreshCw, Sparkles, X, Zap,
+  BatteryCharging, CarFront, CheckCircle2,
+  ChevronLeft, ChevronRight, Clock3, Heart, Map as MapIcon, MapPin,
+  RefreshCw, Search, Sparkles, X, Zap,
 } from "lucide-react";
 import { getLotByIdApi, getLotSlotsApi, holdSpotApi } from "@/lib/api";
-import { lots } from "@/lib/mock/lots";
+import { findFallbackLot } from "@/lib/mock/lots";
+import { getMockSpots, type SpotView } from "@/lib/mock/spots";
 import { clsx } from "clsx";
 import { useStore, type Vehicle } from "@/store";
-import ParkingSpotCard, { type Spot, type Kind, type Status } from "@/components/parking/ParkingSpotCard";
-import { calculateDetailedFee, getCurrentLotRate } from "@/lib/pricing";
+import { type Spot, type Kind, type Status } from "@/components/parking/ParkingSpotCard";
+import SpotListCard, { SpotCardSkeleton } from "@/components/parking/SpotListCard";
+import SpotSearchSheet, { type SpotSearch } from "@/components/parking/SpotSearchSheet";
+import LotMapModal from "@/components/parking/LotMapModal";
+import BottomSheet from "@/components/ui/BottomSheet";
+import { KIND_LABEL, conflictsWith, fmtDay, fmtHm, kindFits } from "@/lib/spot-utils";
+import { calculateDetailedFee, getRateForHour } from "@/lib/pricing";
+import { bookingDuration, formatBookingTime } from "@/lib/booking-time";
+import dayjs from "dayjs";
+import "dayjs/locale/vi";
+import { DateTimePicker } from "@mui/x-date-pickers/DateTimePicker";
+import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
+import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 
 const money = (n: number) => Math.round(n).toLocaleString("vi-VN") + "đ";
 const DEPOSIT = 50000;
 
-// Chỉ dùng dữ liệu mẫu khi backend không trả về danh sách ô.
-const fallbackStatus: Status[] = [
-  "occupied", "empty", "empty", "holding", "empty", "empty",
-  "empty", "occupied", "disabled", "empty", "empty", "occupied",
-  "empty", "empty", "holding", "empty", "empty", "occupied",
-  "empty", "empty",
-];
-const fallbackTypes: Kind[] = [
-  "sedan", "sedan", "suv", "sedan", "ev", "sedan",
-  "suv", "sedan", "sedan", "suv", "sedan", "ev",
-  "suv", "sedan", "sedan", "ev", "suv", "sedan",
-  "sedan", "suv",
-];
-function demoSpots(lotId: string): Spot[] {
-  const count = lotId === "cau-rong" ? 16 : 20;
-  return Array.from({ length: count }, (_, i) => ({
-    id: `${i % 2 === 0 ? "A" : "B"}-${String(Math.floor(i / 2) + 1).padStart(2, "0")}`,
-    type: fallbackTypes[i],
-    status: fallbackStatus[i],
-    rowIndex: Math.floor(i / 2), colIndex: i % 2,
-    nearExit: i < 4,
-  }));
-}
-function normalizeSlot(s: any): Spot {
+function normalizeSlot(s: any): SpotView {
   const type: Kind = s.type === "ev" || s.type === "suv" ? s.type : "sedan";
   const status: Status = s.status === "available" || s.status === "empty" ? "empty"
     : s.status === "occupied" || s.status === "holding" ? s.status : "disabled";
   return {
     id: String(s.id), dbId: s.dbId, type, status,
     rowIndex: s.rowIndex, colIndex: s.colIndex, nearExit: !!s.isElevator,
+    bookedIntervals: Array.isArray(s.bookedIntervals) ? s.bookedIntervals : [],
+    plate: s.plate || s.licensePlate || s.license_plate || undefined,
+    floor: s.floor || undefined,
   };
 }
+function carKind(car: Vehicle | null, charge: boolean | null): Kind {
+  if (!car) return "sedan";
+  if (car.type === "SUV") return "suv";
+  if (car.type === "EV") return charge === false ? (car.evBodyType === "Sedan" ? "sedan" : "suv") : "ev";
+  return "sedan";
+}
+type StatusFilter = "empty" | "occupied" | "holding" | null;
 function isSuitable(spot: Spot, car: Vehicle | null, charge: boolean | null) {
   if (!car) return false;
   if (car.type === "SUV") return spot.type === "suv";
@@ -72,23 +71,16 @@ function formatHHmm(date: Date) {
 
 function getInitialStartTime() {
   const now = new Date();
-  const rem = 5 - (now.getMinutes() % 5);
-  now.setMinutes(now.getMinutes() + (rem === 5 ? 0 : rem));
-  return formatHHmm(now);
-}
-
-function getInitialEndTime() {
-  const now = new Date();
-  const rem = 5 - (now.getMinutes() % 5);
-  now.setMinutes(now.getMinutes() + (rem === 5 ? 0 : rem) + 120);
-  return formatHHmm(now);
+  now.setSeconds(0, 0);
+  now.setMinutes(now.getMinutes() + 5 - (now.getMinutes() % 5));
+  return now.toISOString();
 }
 
 export default function ParkingMapPage() {
   const router = useRouter();
   const params = useParams();
   const lotId = String(params?.id || "hai-chau-a");
-  const fallbackLot = lots.find((x) => x.id === lotId) || lots[0];
+  const fallbackLot = findFallbackLot(lotId);
   const vehicles = useStore((s) => s.vehicles);
   const booking = useStore((s) => s.activeBooking);
   const user = useStore((s) => s.user);
@@ -105,68 +97,49 @@ export default function ParkingMapPage() {
   const justReservedSpotRef = useRef<string | null>(null);
 
   const [lot, setLot] = useState({ name: fallbackLot.name, address: fallbackLot.address, price: fallbackLot.price });
-  const [spots, setSpots] = useState<Spot[]>(() => demoSpots(lotId));
-  const [isDemo, setIsDemo] = useState(true);
+  const [spots, setSpots] = useState<SpotView[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [usingMock, setUsingMock] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("empty");
+  const [search, setSearch] = useState<SpotSearch | null>(null);
+  const [showSearch, setShowSearch] = useState(false);
+  const [showMap, setShowMap] = useState(false);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"choose" | "charge" | null>(null);
   const [vehicleInitialized, setVehicleInitialized] = useState(false);
   const [needsCharging, setNeedsCharging] = useState<boolean | null>(null);
   const [spotId, setSpotId] = useState<string | null>(null);
   const [startTime, setStartTime] = useState<string>(getInitialStartTime);
-  const [endTime, setEndTime] = useState<string>(getInitialEndTime);
-  const [area, setArea] = useState<"all" | "left" | "right">("all");
-  const [filter, setFilter] = useState<"all" | Kind>("all");
-  const [zoom, setZoom] = useState(1);
+  const [endTime, setEndTime] = useState<string>(() => new Date(new Date(startTime).getTime() + 120 * 60_000).toISOString());
   const [submitting, setSubmitting] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [showLotSchedule, setShowLotSchedule] = useState(false);
+  const [scheduleSpotId, setScheduleSpotId] = useState<string | null>(null);
 
   const durationInfo = useMemo(() => {
-    if (!startTime || !endTime) return { hours: 2, text: "2 giờ", isNextDay: false, minutes: 120 };
-    const [sH, sM] = startTime.split(":").map(Number);
-    const [eH, eM] = endTime.split(":").map(Number);
-    if (isNaN(sH) || isNaN(sM) || isNaN(eH) || isNaN(eM)) {
-      return { hours: 2, text: "2 giờ", isNextDay: false, minutes: 120 };
-    }
-    let startTotal = sH * 60 + sM;
-    let endTotal = eH * 60 + eM;
-    let isNextDay = false;
-    if (endTotal <= startTotal) {
-      endTotal += 24 * 60;
-      isNextDay = true;
-    }
-    const diffMinutes = endTotal - startTotal;
-    const billableHours = Math.max(1, Math.min(24, Math.ceil(diffMinutes / 60)));
-    const dHours = Math.floor(diffMinutes / 60);
-    const dMins = diffMinutes % 60;
-    let text = "";
-    if (dHours > 0 && dMins > 0) {
-      text = `${dHours} giờ ${dMins} phút`;
-    } else if (dHours > 0) {
-      text = `${dHours} giờ`;
-    } else {
-      text = `${dMins} phút`;
-    }
-    return { hours: billableHours, text, isNextDay, minutes: diffMinutes };
+    return bookingDuration(startTime, endTime);
   }, [startTime, endTime]);
 
-  const currentRateInfo = useMemo(() => {
-    return getCurrentLotRate(lotId, lot.price);
-  }, [lotId, lot.price]);
+  const selectedRateInfo = useMemo(() => {
+    const selectedStart = new Date(startTime);
+    const at = Number.isFinite(selectedStart.getTime()) ? selectedStart : new Date();
+    return getRateForHour(lotId, at.getHours(), lot.price, at.getDay());
+  }, [lotId, lot.price, startTime]);
 
   const feeDetails = useMemo(() => {
-    return calculateDetailedFee(lotId, startTime, durationInfo.hours, lot.price);
-  }, [lotId, startTime, durationInfo.hours, lot.price]);
+    const start = new Date(startTime);
+    return calculateDetailedFee(lotId, formatHHmm(start), durationInfo?.hours || 1, lot.price, start);
+  }, [lotId, startTime, durationInfo?.hours, lot.price]);
 
   const [showFeeBreakdown, setShowFeeBreakdown] = useState(false);
 
   function applyQuickHours(addHours: number) {
     if (!startTime) return;
-    const [sH, sM] = startTime.split(":").map(Number);
-    if (isNaN(sH) || isNaN(sM)) return;
-    const endTotal = (sH * 60 + sM + addHours * 60) % (24 * 60);
-    const endH = Math.floor(endTotal / 60);
-    const endM = endTotal % 60;
-    setEndTime(`${String(endH).padStart(2, "0")}:${String(endM).padStart(2, "0")}`);
+    const start = new Date(startTime);
+    if (Number.isNaN(start.getTime())) return;
+    setEndTime(new Date(start.getTime() + addHours * 3600_000).toISOString());
   }
 
   const car = vehicles.find((v) => v.id === vehicleId) || null;
@@ -189,13 +162,16 @@ export default function ParkingMapPage() {
   const refresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [apiSpots, apiLot] = await Promise.all([getLotSlotsApi(lotId), getLotByIdApi(lotId)]);
-      if (apiSpots.length) {
+      const [apiSpots, apiLot] = await Promise.all([getLotSlotsApi(lotId, user?.token), getLotByIdApi(lotId)]);
+      if (apiSpots !== null && apiSpots.length > 0) {
         setSpots(apiSpots.map(normalizeSlot));
-        setIsDemo(false);
+        setUsingMock(false);
+        setLoadError(null);
       } else {
-        setSpots(demoSpots(lotId));
-        setIsDemo(true);
+        // Backend chưa có dữ liệu / không phản hồi → dùng dữ liệu mẫu
+        setSpots((prev) => (prev.length && !prev[0].dbId ? prev : getMockSpots(lotId)));
+        setUsingMock(true);
+        setLoadError(null);
       }
       if (apiLot) {
         const rate = Number(Array.isArray(apiLot.pricing_rules) ? apiLot.pricing_rules[0]?.hourly_rate : 0);
@@ -206,15 +182,25 @@ export default function ParkingMapPage() {
       }
     } catch (e) {
       console.warn("Auto refresh error:", e);
+      setSpots((prev) => (prev.length && !prev[0].dbId ? prev : getMockSpots(lotId)));
+      setUsingMock(true);
+      setLoadError(null);
     } finally {
       setIsRefreshing(false);
+      setLoaded(true);
     }
-  }, [lotId, fallbackLot.name, fallbackLot.address, fallbackLot.price]);
+  }, [lotId, fallbackLot.name, fallbackLot.address, fallbackLot.price, user?.token]);
 
   useEffect(() => {
     setSpotId(null);
     setLot({ name: fallbackLot.name, address: fallbackLot.address, price: fallbackLot.price });
-    setSpots(demoSpots(lotId));
+    setSpots([]);
+    setLoaded(false);
+    setSearch(null);
+    setLoadError(null);
+  }, [lotId, fallbackLot.name, fallbackLot.address, fallbackLot.price]);
+
+  useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 5000);
     const handleVisibility = () => {
@@ -225,15 +211,22 @@ export default function ParkingMapPage() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [lotId, refresh, fallbackLot.name, fallbackLot.address, fallbackLot.price]);
+  }, [refresh]);
 
-  const displayed = useMemo(() => spots.map((spot) => {
-    if (booking?.lotId !== lotId || booking.spotId !== spot.id ||
-      !["holding", "paid", "entered"].includes(booking.status)) return spot;
-    return { ...spot, status: (booking.status === "entered" ? "occupied" : "holding") as Status };
-  }), [spots, booking, lotId]);
+  const displayed = spots;
 
   const selected = displayed.find((s) => s.id === spotId) || null;
+  const selectedBookings = selected?.bookedIntervals || [];
+  const ownBookings = selectedBookings.filter((item) => item.isMine);
+  const lotSchedule = spots.flatMap((spot) => (spot.bookedIntervals || []).map((item) => ({ ...item, spotId: spot.id })))
+    .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
+  const visibleSchedule = scheduleSpotId ? lotSchedule.filter((item) => item.spotId === scheduleSpotId) : lotSchedule;
+  const conflictingBookings = selectedBookings.filter((item) => {
+    const bookedStart = new Date(item.startTime).getTime();
+    const requestedStart = new Date(startTime).getTime();
+    return bookedStart < new Date(endTime).getTime() &&
+      new Date(item.endTime).getTime() > requestedStart;
+  });
   const best = useMemo(() => displayed.filter((s) => s.status === "empty" && isSuitable(s, car, needsCharging))
     .sort((a, b) => Number(!!b.nearExit) - Number(!!a.nearExit) || a.id.localeCompare(b.id))[0],
     [displayed, car, needsCharging]);
@@ -241,16 +234,78 @@ export default function ParkingMapPage() {
   const freeCount = displayed.filter((s) => s.status === "empty").length;
   const occupiedCount = displayed.filter((s) => s.status === "occupied").length;
   const holdingCount = displayed.filter((s) => s.status === "holding").length;
-  const rows = useMemo(() => {
-    const ordered = [...displayed].sort((a, b) =>
-      (a.rowIndex ?? 0) - (b.rowIndex ?? 0) || (a.colIndex ?? 0) - (b.colIndex ?? 0) || a.id.localeCompare(b.id));
-    const left = ordered.filter((s) => /^A-?/i.test(s.id));
-    const right = ordered.filter((s) => /^B-?/i.test(s.id));
-    const valid = left.length && right.length && left.length + right.length === ordered.length;
-    const a = valid ? left : ordered.filter((_, i) => i % 2 === 0);
-    const b = valid ? right : ordered.filter((_, i) => i % 2 !== 0);
-    return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => [a[i] || null, b[i] || null] as const);
-  }, [displayed]);
+
+  // ===== Danh sách card ô đỗ (lọc theo chip trạng thái + bộ lọc kính lúp) =====
+  const listItems = useMemo(() => {
+    const items = [...displayed]
+      .filter((s) => !search || kindFits(s.type, search.kind))
+      .filter((s) => !statusFilter || s.status === statusFilter)
+      .map((s) => {
+        const conflict = conflictsWith(s, search).length > 0;
+        const suitable = isSuitable(s, car, needsCharging);
+        // Khi lọc theo giờ tương lai, ô đang có xe lúc này vẫn có thể trống trong khung đã chọn
+        const freeInWindow = search ? s.status !== "disabled" && !conflict && (s.status === "empty" || new Date(search.start).getTime() > Date.now() + 3600_000) : s.status === "empty";
+        const bookable = freeInWindow && suitable && !!car;
+        const reason = bookable ? undefined
+          : s.status === "disabled" ? "Ô đang bảo trì"
+            : !car ? "Chọn xe để đặt ô"
+              : undefined;
+        return { spot: s, conflict, bookable, reason };
+      });
+    return items.sort((a, b) =>
+      Number(b.bookable) - Number(a.bookable) ||
+      Number(a.conflict) - Number(b.conflict) ||
+      (a.spot.rowIndex ?? 0) - (b.spot.rowIndex ?? 0) || (a.spot.colIndex ?? 0) - (b.spot.colIndex ?? 0) ||
+      a.spot.id.localeCompare(b.spot.id));
+  }, [displayed, search, statusFilter, car, needsCharging]);
+
+  const scrollToSpot = useCallback((id: string) => {
+    setHighlightId(id);
+    window.setTimeout(() => {
+      document.getElementById(`spot-card-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+    window.setTimeout(() => setHighlightId((cur) => (cur === id ? null : cur)), 2200);
+  }, []);
+
+  function handleConflictTap(id: string) {
+    toast("Ô này đã có người đặt, vui lòng chọn ô khác", "error");
+    const idx = listItems.findIndex((x) => x.spot.id === id);
+    const next = listItems.slice(idx + 1).find((x) => x.bookable) || listItems.find((x) => x.bookable);
+    if (next) scrollToSpot(next.spot.id);
+  }
+
+  function handleMapPick(id: string) {
+    setShowMap(false);
+    const target = displayed.find((s) => s.id === id);
+    if (!target) return;
+    // Bỏ lọc nếu ô bị ẩn để người dùng thấy được card
+    if (statusFilter && target.status !== statusFilter) setStatusFilter(null);
+    if (search && !kindFits(target.type, search.kind)) setSearch(null);
+    scrollToSpot(id);
+  }
+
+  function applySearch(next: SpotSearch) {
+    setSearch(next);
+    setStatusFilter(null);
+    setStartTime(next.start);
+    setEndTime(next.end);
+    setSpotId(null);
+    setShowSearch(false);
+    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function bookSpot(s: Spot) {
+    if (search && new Date(search.start).getTime() >= Date.now()) {
+      setStartTime(search.start);
+      setEndTime(search.end);
+    } else if (new Date(startTime).getTime() < Date.now()) {
+      const next = getInitialStartTime();
+      const prevDur = Math.max(3600_000, new Date(endTime).getTime() - new Date(startTime).getTime());
+      setStartTime(next);
+      setEndTime(new Date(new Date(next).getTime() + prevDur).toISOString());
+    }
+    pickSpot(s);
+  }
 
   useEffect(() => {
     if (!selected) return;
@@ -265,10 +320,7 @@ export default function ParkingMapPage() {
       return;
     }
 
-    if (selected.status !== "empty" || !isSuitable(selected, car, needsCharging)) {
-      if (selected.status !== "empty") {
-        toast(`Ô ${selected.id} vừa được người khác giữ hoặc đã có xe đỗ. Vui lòng chọn ô khác!`, "error");
-      }
+    if (!isSuitable(selected, car, needsCharging)) {
       setSpotId(null);
     }
   }, [selected, car, needsCharging, booking, submitting]);
@@ -281,33 +333,31 @@ export default function ParkingMapPage() {
   function pickSpot(s: Spot) {
     if (!car) { setDialog("choose"); return; }
     if (car.type === "EV" && needsCharging === null) { setDialog("charge"); return; }
-    if (s.status !== "empty") {
-      const isMyHold =
-        booking?.lotId === lotId &&
-        booking?.spotId === s.id &&
-        ["holding", "paid", "entered"].includes(booking.status);
-      toast(
-        s.status === "occupied"
-          ? "Ô này đã có xe đỗ"
-          : s.status === "holding"
-          ? isMyHold
-            ? "Bạn đang giữ ô này"
-            : "Ô đang được người khác giữ"
-          : "Ô đang bảo trì",
-        isMyHold ? "info" : "error"
-      );
-      return;
-    }
+    if (s.status === "disabled") { toast("Ô đang bảo trì", "error"); return; }
     if (!isSuitable(s, car, needsCharging)) { toast("Ô này không phù hợp với xe của bạn", "error"); return; }
     setSpotId(s.id);
   }
   function chooseBest() {
     if (!best) { toast("Không còn ô trống phù hợp", "error"); return; }
-    setFilter("all"); pickSpot(best);
-    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    if (statusFilter && best.status !== statusFilter) setStatusFilter("empty");
+    if (search && !kindFits(best.type, search.kind)) setSearch(null);
+    setHighlightId(best.id);
+    window.setTimeout(() => {
+      document.getElementById(`spot-card-${best.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
   }
   async function reserve() {
-    if (!selected || !car || submitting) return;
+    if (usingMock && selected && !selected.dbId) {
+      toast("Đang dùng dữ liệu mẫu — kết nối backend để đặt ô thật.", "info"); return;
+    }
+    if (!selected || !car || submitting || loadError || !selected.dbId) return;
+    if (selected.status === "disabled" || conflictingBookings.length ||
+      (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now())) {
+      toast("Ô đã có người đặt trong khoảng giờ này. Hãy chọn giờ khác hoặc ô khác.", "error"); return;
+    }
+    if (!durationInfo || !startTime || new Date(startTime).getTime() < Date.now() - 60_000) {
+      toast(!durationInfo && startTime && endTime ? "Thời gian đặt tối thiểu 1 giờ." : "Hãy chọn giờ vào trong tương lai.", "error"); return;
+    }
     if (booking && ["holding", "paid", "entered"].includes(booking.status)) {
       toast("Bạn đã có một lượt đặt chỗ đang hoạt động", "error"); return;
     }
@@ -322,6 +372,8 @@ export default function ParkingMapPage() {
         slot_id: selected.dbId || selected.id,
         vehicle_id: car.id,
         estimated_hours: durationInfo.hours,
+        start_time: startTime,
+        expected_end_time: endTime,
         token: user?.token,
       });
 
@@ -349,9 +401,9 @@ export default function ParkingMapPage() {
         lotId,
         targetSpotId,
         car.id,
-        durationInfo.hours,
-        startTime,
-        endTime,
+        Number(holdRes.data?.estimated_hours || durationInfo.hours),
+        String(holdRes.data?.start_time || startTime),
+        String(holdRes.data?.expected_end_time || endTime),
         serverReservationId,
         serverHoldExpiresAt
       );
@@ -367,17 +419,7 @@ export default function ParkingMapPage() {
     }
   }
 
-  function renderSpot(s: Spot | null, side: "left" | "right") {
-    if (!s) return <div className="h-[80px]" />;
-    const visible = filter === "all" || s.type === filter;
-    return <ParkingSpotCard key={s.id} spot={s} visible={visible}
-      compatible={isSuitable(s, car, needsCharging)} selected={selected?.id === s.id}
-      recommended={best?.id === s.id && !selected} pricePerHour={currentRateInfo.rate}
-      onSelect={() => pickSpot(s)} />;
-  }
-
-  return <div className="h-full min-h-[530px] flex flex-col bg-slate-100 text-slate-800 overflow-hidden">
-    <style>{`@keyframes ez-drive { 0% {top:30px;opacity:0} 10% {opacity:1} 85% {opacity:1} 100% {top:calc(100% - 45px);opacity:0} }`}</style>
+  return <div className="relative h-full min-h-[530px] flex flex-col bg-slate-100 text-slate-800 overflow-hidden">
     <header className="shrink-0 bg-white px-4 pt-3 pb-2 shadow-sm z-20">
       <div className="flex justify-between gap-2 items-center">
         <button onClick={() => router.push("/kham-pha")} className="w-9 h-9 rounded-full bg-slate-100 flex items-center justify-center"><ChevronLeft size={21} /></button>
@@ -389,7 +431,7 @@ export default function ParkingMapPage() {
             toast(
               isFavorite
                 ? `Đã bỏ ${lot.name} khỏi danh sách yêu thích`
-                : `Đã thêm ${lot.name} vào vị trí yêu thích`,
+                : `Đã thêm ${lot.name} vào bãi đỗ yêu thích`,
               "success"
             );
           }}
@@ -410,101 +452,173 @@ export default function ParkingMapPage() {
       </button>
     </header>
 
-    <div className="shrink-0 bg-white px-3 py-2 border-b border-slate-200 space-y-2 z-10">
-      <div className="flex justify-between items-center gap-1 text-[10px] font-semibold">
-        <span className="text-emerald-700">🟢 Trống ({freeCount})</span><span className="text-rose-600">🔴 Đã đỗ ({occupiedCount})</span>
-        <span className="text-amber-700">🟡 Giữ ({holdingCount})</span><span className="text-slate-500">⚪ Bảo trì</span>
+    {/* ================= THANH CÔNG CỤ ================= */}
+    <div className="shrink-0 bg-white px-3 pt-2.5 pb-2.5 border-b border-slate-200 space-y-2 z-10">
+      {/* Hàng 1: 4 chip tình trạng dàn vừa khít không cần kéo ngang */}
+      <div className="grid grid-cols-4 gap-1.5">
+        {([
+          [null, "Tất cả", displayed.length, "bg-slate-900 border-slate-900 text-white", "bg-slate-100 border-slate-200 text-slate-700"],
+          ["empty", "Trống", freeCount, "bg-emerald-600 border-emerald-600 text-white", "bg-emerald-50 border-emerald-200 text-emerald-700"],
+          ["occupied", "Đã đỗ", occupiedCount, "bg-rose-600 border-rose-600 text-white", "bg-rose-50 border-rose-200 text-rose-600"],
+          ["holding", "Đang giữ", holdingCount, "bg-amber-500 border-amber-500 text-white", "bg-amber-50 border-amber-200 text-amber-700"],
+        ] as const).map(([value, label, count, on, off]) => (
+          <button
+            key={value ?? "all"}
+            type="button"
+            onClick={() => { setStatusFilter((cur) => (value === null ? null : cur === value ? null : value)); setSpotId(null); }}
+            className={clsx("rounded-full border px-1.5 py-1.5 text-[11px] font-bold whitespace-nowrap text-center transition active:scale-95", statusFilter === value ? on : off)}
+          >
+            {label} ({count})
+          </button>
+        ))}
       </div>
-      <div className="flex overflow-x-auto gap-1.5">
-        {([["all", "Tất cả"], ["sedan", "🚗 Sedan"], ["suv", "🚙 SUV"], ["ev", "⚡ EV"]] as const).map(([v, label]) =>
-          <button key={v} onClick={() => { setFilter(v); setSpotId(null) }} className={clsx("shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold",
-            filter === v ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700")}>{label}</button>)}
+
+      {/* Hàng 2: Tìm ô đỗ (kính lúp) + Sơ đồ bãi (review bãi đỗ) */}
+      <div className="grid grid-cols-2 gap-2">
         <button
-          onClick={() => void refresh()}
-          title="Tự động cập nhật mỗi 5 giây"
-          className="ml-auto bg-slate-100 hover:bg-slate-200 active:scale-95 transition-all rounded-full px-2.5 py-1 text-[10px] font-semibold flex items-center gap-1.5 text-emerald-700"
+          type="button"
+          onClick={() => setShowSearch(true)}
+          className={clsx(
+            "py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95",
+            search ? "bg-blue-600 border-blue-600 text-white shadow-sm" : "bg-slate-50 border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-600"
+          )}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-          <RefreshCw size={12} className={clsx("transition-transform", isRefreshing && "animate-spin text-blue-600")} />
-          <span className="text-[10px] text-slate-500 font-medium">5s</span>
+          <Search size={15} />
+          <span>Tìm ô đỗ</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowMap(true)}
+          className="py-2 px-3 rounded-xl border bg-slate-50 border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-600 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95"
+        >
+          <MapIcon size={15} />
+          <span>Sơ đồ bãi</span>
         </button>
       </div>
+
+      {search && (
+        <div className="flex items-center justify-between gap-2 bg-blue-50 border border-blue-100 rounded-[14px] px-3 py-1.5">
+          <button type="button" onClick={() => setShowSearch(true)} className="text-[11px] font-bold text-blue-800 truncate text-left">
+            {fmtDay(new Date(search.start))} • {fmtHm(new Date(search.start))}–{fmtHm(new Date(search.end))} • {KIND_LABEL[search.kind]}
+          </button>
+          <button type="button" onClick={() => setSearch(null)} aria-label="Xoá bộ lọc" className="shrink-0 w-6 h-6 rounded-full bg-white text-blue-700 flex items-center justify-center active:scale-95">
+            <X size={13} />
+          </button>
+        </div>
+      )}
     </div>
 
-    <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto bg-slate-100 px-3 pt-3 pb-3">
-      <div className="flex justify-between items-center gap-2 mb-2 text-[10px] font-semibold">
-        <span className="bg-white border border-slate-200 rounded-lg px-2 py-1.5">↕ Lối đi · Thang máy</span>
-        <span className={clsx("rounded-lg px-2 py-1.5 border", isDemo ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-emerald-50 text-emerald-700 border-emerald-200")}>{isDemo ? "Dữ liệu mẫu" : "Dữ liệu API"}</span>
-      </div>
-      <div className="relative bg-slate-200 rounded-2xl border border-slate-300 p-2.5 overflow-hidden shadow-inner">
-        <div className="absolute left-1/2 top-0 bottom-0 w-12 -translate-x-1/2 bg-slate-300 border-x-2 border-dashed border-white flex flex-col items-center justify-between py-4 pointer-events-none">
-          <span className="text-[9px] bg-white rounded px-1 font-black text-blue-700">VÀO</span>
-          <span style={{ animation: "ez-drive 12s linear infinite" }} className="absolute left-1/2 -translate-x-1/2 top-8 w-4 h-8 bg-blue-600 rounded shadow border border-white flex flex-col items-center p-0.5">
-            <span className="bg-sky-200 h-1 w-3 rounded" /></span>
-          <span className="rounded-full bg-white border border-rose-500 w-6 h-6 flex items-center justify-center text-[10px] font-black">5</span>
-          <ArrowDown size={18} className="text-white" /><span className="text-[9px] bg-white rounded px-1 text-rose-600 font-black">RA</span>
+    {/* ================= DANH SÁCH CARD Ô ĐỖ ================= */}
+    <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto bg-slate-100 px-3 pt-3 pb-3 space-y-2.5">
+      {!loaded ? (
+        <>{[0, 1, 2].map((i) => <SpotCardSkeleton key={i} />)}</>
+      ) : listItems.length === 0 ? (
+        <div className="bg-white rounded-[22px] border border-slate-200 p-6 text-center space-y-3">
+          <p className="text-sm font-semibold text-slate-600">{loadError || "Không có ô phù hợp, thử đổi giờ hoặc loại xe"}</p>
+          <button type="button" onClick={() => setShowSearch(true)} className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-[14px] bg-blue-600 text-white text-xs font-bold active:scale-95 transition">
+            <Search size={14} /> Mở bộ lọc tìm ô
+          </button>
         </div>
-        <div className="relative z-10 space-y-2.5 transition-transform" style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}>
-          {rows.map(([a, b], i) => <div key={i} className="grid grid-cols-[minmax(0,1fr)_48px_minmax(0,1fr)] gap-1 items-center">
-            {renderSpot(a, "left")}<div />{renderSpot(b, "right")}</div>)}
-          {rows.length === 0 && <p className="bg-white rounded-xl text-center p-5 text-sm">Bãi này chưa có dữ liệu ô đỗ.</p>}
+      ) : (
+        listItems.map(({ spot, conflict, bookable, reason }) => (
+          <SpotListCard
+            key={spot.id}
+            spot={spot}
+            pricePerHour={selectedRateInfo.rate}
+            bookable={bookable}
+            reason={reason}
+            conflict={conflict}
+            highlighted={highlightId === spot.id}
+            selected={selected?.id === spot.id}
+            onBook={() => bookSpot(spot)}
+            onConflictTap={() => handleConflictTap(spot.id)}
+          />
+        ))
+      )}
+      {loaded && best && !selected && (
+        <div className="sticky bottom-1 flex justify-center pt-1 pointer-events-none">
+          <button onClick={chooseBest} className="pointer-events-auto text-white bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2.5 rounded-full shadow-lg text-xs font-black flex items-center gap-1 active:scale-95 transition">
+            <Sparkles size={14} className="text-amber-300" /> Gợi ý ô tốt nhất
+          </button>
         </div>
-      </div>
-      <div className="sticky bottom-2 flex justify-between gap-2 items-center mt-3 z-20 pointer-events-none">
-        <button onClick={chooseBest} className="pointer-events-auto text-white bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-2.5 rounded-full shadow-lg text-xs font-black flex items-center gap-1"><Sparkles size={14} className="text-amber-300" /> Gợi ý ô tốt nhất</button>
-        <div className="pointer-events-auto bg-white border border-slate-200 rounded-full p-1 flex shadow-md items-center">
-          <button onClick={() => setZoom(v => Math.min(1.2, +(v + .1).toFixed(1)))} className="w-7 h-7 flex items-center justify-center"><Plus size={15} /></button>
-          <button onClick={() => setZoom(v => Math.max(.8, +(v - .1).toFixed(1)))} className="w-7 h-7 flex items-center justify-center"><Minus size={15} /></button>
-        </div>
-      </div>
+      )}
     </div>
 
-    {selected && (
-      <section className="shrink-0 z-20 bg-white rounded-t-3xl border-t border-slate-200 shadow-xl px-5 pt-4 pb-[calc(14px+env(safe-area-inset-bottom))]">
-        <div className="space-y-3">
-          <div className="flex justify-between items-start"><div>
-            <p className="flex gap-2 items-center"><b className="text-xl">{selected.id}</b><span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-lg font-bold">{nameOf(selected.type)}</span>
-              <span className="text-emerald-700 text-[10px] font-bold flex gap-1 items-center"><CheckCircle2 size={13} /> Phù hợp xe</span></p>
-            <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
+    <SpotSearchSheet
+      isOpen={showSearch}
+      onClose={() => setShowSearch(false)}
+      spots={displayed}
+      defaultKind={carKind(car, needsCharging)}
+      current={search}
+      onApply={applySearch}
+    />
+    <LotMapModal isOpen={showMap} onClose={() => setShowMap(false)} lotName={lot.name} spots={displayed} onPick={handleMapPick} />
+
+    <BottomSheet
+      isOpen={!!selected}
+      onClose={() => setSpotId(null)}
+      title={
+        selected ? (
+          <div>
+            <span className="flex gap-2 items-center flex-wrap">
+              <b className="text-xl">{selected.id}</b>
+              <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-lg font-bold">{nameOf(selected.type)}</span>
+              <span className="text-emerald-700 text-[10px] font-bold flex gap-1 items-center"><CheckCircle2 size={13} /> Phù hợp xe</span>
+            </span>
+            <span className="text-[11px] font-normal text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">
               <span>{car?.plate}</span>
               <span>·</span>
-              <span>Giá hiện tại: <strong className="text-slate-800">{money(currentRateInfo.rate)}/h</strong></span>
-            </p>
-          </div><button onClick={() => setSpotId(null)}><X size={18} className="text-slate-400" /></button></div>
+              <span>Giá giờ vào: <strong className="text-slate-800">{money(selectedRateInfo.rate)}/giờ</strong></span>
+              {selectedRateInfo.tier !== "STANDARD" && (
+                <span className={clsx(
+                  "text-[10px] font-bold px-1.5 py-0.5 rounded-md",
+                  selectedRateInfo.tier === "NIGHT" ? "bg-indigo-50 text-indigo-700" : "bg-amber-50 text-amber-700"
+                )}>
+                  {selectedRateInfo.label}
+                </span>
+              )}
+            </span>
+          </div>
+        ) : ""
+      }
+    >
+      {selected && (
+        <div className="space-y-4">
           <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-3">
             <div className="flex justify-between items-center">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                 <Clock3 size={13} className="text-blue-600" /> Thời gian đỗ xe
               </span>
               <span className="text-xs font-bold text-blue-700 bg-blue-100/70 px-2.5 py-0.5 rounded-full">
-                Thời lượng: {durationInfo.text} {durationInfo.isNextDay && <span className="text-[10px] text-amber-600 font-semibold">(qua đêm)</span>}
+                Thời lượng: {durationInfo?.text || "Chọn thời gian"}
               </span>
             </div>
 
-            {/* Bắt đầu từ mấy giờ đến mấy giờ */}
-            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-              <div className="bg-white border border-slate-200 rounded-xl p-2.5 shadow-sm focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100 transition-all">
-                <label className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Từ mấy giờ</label>
-                <input
-                  type="time"
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full text-base font-black text-slate-900 bg-transparent outline-none cursor-pointer"
-                />
+            <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="vi">
+              <div className="grid grid-cols-1 gap-2">
+                <DateTimePicker label="Giờ vào" value={startTime ? dayjs(startTime) : null}
+                  onChange={(value) => setStartTime(value?.isValid() ? value.toDate().toISOString() : "")}
+                  format="DD/MM/YYYY HH:mm" ampm={false} minutesStep={5} minDateTime={dayjs().startOf("day")} maxDateTime={dayjs().add(30, "day")}
+                  slotProps={{ popper: { sx: { zIndex: 200 } }, dialog: { sx: { zIndex: 200 } }, textField: { size: "small", fullWidth: true, error: false, sx: { "& .MuiOutlinedInput-root": { backgroundColor: "#ffffff", borderRadius: "10px", "& fieldset": { borderColor: "#cbd5e1 !important" }, "&:hover fieldset": { borderColor: "#94a3b8 !important" }, "&.Mui-focused fieldset": { borderColor: "#2563eb !important" } }, "& .MuiInputLabel-root": { color: "#64748b !important" }, "& .MuiInputLabel-root.Mui-focused": { color: "#2563eb !important" } } } }} />
+                <DateTimePicker label="Giờ ra" value={endTime ? dayjs(endTime) : null}
+                  onChange={(value) => setEndTime(value?.isValid() ? value.toDate().toISOString() : "")}
+                  format="DD/MM/YYYY HH:mm" ampm={false} minutesStep={5}
+                  minDateTime={startTime ? dayjs(startTime).add(1, "hour") : dayjs().startOf("day")}
+                  slotProps={{ popper: { sx: { zIndex: 200 } }, dialog: { sx: { zIndex: 200 } }, textField: { size: "small", fullWidth: true, error: false, sx: { "& .MuiOutlinedInput-root": { backgroundColor: "#ffffff", borderRadius: "10px", "& fieldset": { borderColor: "#cbd5e1 !important" }, "&:hover fieldset": { borderColor: "#94a3b8 !important" }, "&.Mui-focused fieldset": { borderColor: "#2563eb !important" } }, "& .MuiInputLabel-root": { color: "#64748b !important" }, "& .MuiInputLabel-root.Mui-focused": { color: "#2563eb !important" } } } }} />
               </div>
-
-              <span className="text-slate-400 font-bold text-sm text-center px-0.5">→</span>
-
-              <div className="bg-white border border-slate-200 rounded-xl p-2.5 shadow-sm focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100 transition-all">
-                <label className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">Đến mấy giờ</label>
-                <input
-                  type="time"
-                  value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full text-base font-black text-slate-900 bg-transparent outline-none cursor-pointer"
-                />
+            </LocalizationProvider>
+            {!durationInfo && startTime && endTime && <p role="alert" className="text-xs font-semibold text-rose-600">Thời gian đặt tối thiểu 1 giờ.</p>}
+            <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-700">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-bold">Lịch đặt ô {selected.id}</p>
+                {selectedBookings.length > 0 && <button type="button" onClick={() => { setScheduleSpotId(selected.id); setShowLotSchedule(true); }} className="shrink-0 font-semibold text-blue-700 underline underline-offset-2">Xem chi tiết</button>}
               </div>
+              {selectedBookings.length === 0 ? <p className="mt-1 text-emerald-700">Trống · Chưa có giờ nào được đặt</p> : <>
+                <p className="mt-1 text-slate-500">{selectedBookings.length} lượt đã đặt{ownBookings.length > 0 ? ` · ${ownBookings.length} lượt của bạn` : ""}</p>
+                {ownBookings.map((item, index) => <p key={`mine-${item.startTime}-${index}`} className="mt-1 leading-5 text-blue-700"><b>Bạn đã đặt:</b> {formatBookingTime(item.startTime)} → {formatBookingTime(item.endTime)}</p>)}
+              </>}
             </div>
+            {conflictingBookings.length > 0 && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 p-2.5 text-xs font-bold text-rose-700">Ô này đã có người đặt trùng khoảng giờ bạn chọn ({formatBookingTime(conflictingBookings[0].startTime)} → {formatBookingTime(conflictingBookings[0].endTime)}). Vui lòng đổi giờ hoặc chọn ô khác.</p>}
 
             {/* Nút chọn nhanh */}
             <div className="flex items-center gap-1.5">
@@ -516,7 +630,7 @@ export default function ParkingMapPage() {
                   onClick={() => applyQuickHours(h)}
                   className={clsx(
                     "text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-all active:scale-95",
-                    durationInfo.hours === h && !durationInfo.isNextDay
+                    durationInfo?.hours === h && !durationInfo?.isNextDay
                       ? "bg-blue-600 text-white border-blue-600 shadow-sm"
                       : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
                   )}
@@ -531,7 +645,7 @@ export default function ParkingMapPage() {
               <div className="flex justify-between items-center">
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <p className="text-[10px] font-bold uppercase text-slate-500">Phí dự kiến ({durationInfo.hours} giờ tính phí)</p>
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Phí dự kiến ({durationInfo?.hours || 0} giờ tính phí)</p>
                     <button
                       type="button"
                       onClick={() => setShowFeeBreakdown((v) => !v)}
@@ -560,23 +674,43 @@ export default function ParkingMapPage() {
                   </div>
                   {feeDetails.breakdown.map((item, idx) => (
                     <div key={idx} className="flex justify-between items-center text-[11px] text-slate-600">
-                      <span>• {item.hourLabel}</span>
+                      <span>
+                        • {item.hourLabel} <em className="not-italic text-[10px] text-slate-400">({item.label})</em>
+                      </span>
                       <strong className="text-slate-900 font-mono">{money(item.rate)}</strong>
                     </div>
                   ))}
                   <div className="pt-1.5 border-t border-slate-100 flex justify-between font-bold text-slate-900 text-[11px]">
-                    <span>Tổng cộng ({durationInfo.hours} giờ):</span>
+                    <span>Tổng cộng ({durationInfo?.hours || 0} giờ):</span>
                     <span className="text-blue-600">{money(feeDetails.totalFee)}</span>
                   </div>
                 </div>
               )}
             </div>
           </div>
-          <button onClick={() => void reserve()} disabled={submitting} className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold rounded-xl flex justify-center items-center gap-2 disabled:opacity-50">
+          <button onClick={() => void reserve()} disabled={submitting || !!loadError || !selected.dbId || !durationInfo || !startTime || selected.status === "disabled" || (selected.status !== "empty" && new Date(startTime).getTime() <= Date.now()) || conflictingBookings.length > 0 || new Date(startTime).getTime() < Date.now() - 60_000} className="w-full py-3.5 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold rounded-xl flex justify-center items-center gap-2 shadow-md shadow-blue-500/25 transition active:scale-95 disabled:opacity-50">
             <Clock3 size={16} /> {submitting ? "Đang kiểm tra ô..." : "Tiếp tục đặt chỗ & thanh toán cọc"}</button>
         </div>
-      </section>
-    )}
+      )}
+    </BottomSheet>
+
+    {showLotSchedule && <div className="fixed inset-0 z-[120] bg-slate-950/60 flex items-end sm:items-center justify-center sm:p-4" role="dialog" aria-modal="true" aria-label={scheduleSpotId ? `Lịch đặt ô ${scheduleSpotId}` : "Lịch đặt cả bãi"}>
+      <div className="w-full max-w-[430px] max-h-[85dvh] flex flex-col rounded-t-[24px] sm:rounded-[24px] bg-white shadow-2xl overflow-hidden">
+        <div className="flex items-start justify-between gap-3 px-4 py-4 border-b border-slate-100">
+          <div className="min-w-0"><h2 className="text-base font-bold text-slate-900">{scheduleSpotId ? `Lịch đặt ô ${scheduleSpotId}` : "Lịch đặt cả bãi"}</h2>
+            <p className="text-xs text-slate-500 mt-0.5">{lot.name} · {visibleSchedule.length} lượt đặt sắp tới</p></div>
+          <button type="button" onClick={() => setShowLotSchedule(false)} aria-label="Đóng lịch đặt" className="shrink-0 p-1.5 rounded-full bg-slate-100 text-slate-600"><X size={17} /></button>
+        </div>
+        <div className="overflow-y-auto px-4 py-3 space-y-2">
+          {visibleSchedule.length === 0 ? <p className="py-10 text-center text-sm text-slate-500">Chưa có lịch đặt sắp tới.</p> : visibleSchedule.map((item, index) =>
+            <div key={`${item.spotId}-${item.startTime}-${index}`} className={clsx("rounded-xl border p-3", item.isMine ? "border-blue-200 bg-blue-50" : "border-slate-200 bg-white")}>
+              <div className="flex items-center justify-between gap-2 text-xs"><b className="text-slate-900">Ô {item.spotId}</b>
+                <span className={clsx("font-semibold", item.isMine ? "text-blue-700" : "text-slate-500")}>{item.isMine ? "Bạn đã đặt" : "Đã đặt"}</span></div>
+              <p className="mt-1 text-xs leading-5 text-slate-700 break-words">{formatBookingTime(item.startTime)}<span className="mx-1 text-slate-400">→</span>{formatBookingTime(item.endTime)}</p>
+            </div>)}
+        </div>
+      </div>
+    </div>}
 
     {dialog && <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-end sm:items-center justify-center sm:p-4">
       <div className="bg-white rounded-t-[28px] sm:rounded-[28px] w-full max-w-[430px] max-h-[88dvh] overflow-y-auto p-5 pb-6 shadow-2xl">

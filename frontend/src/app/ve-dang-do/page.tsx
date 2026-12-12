@@ -21,7 +21,7 @@ import {
 import { clsx } from "clsx";
 import { QRCodeSVG } from "qrcode.react";
 import { useStore, Booking } from "@/store";
-import { lots } from "@/lib/mock/lots";
+import { findFallbackLot } from "@/lib/mock/lots";
 import { getActiveReservationApi, releaseSpotApi } from "@/lib/api";
 
 const LOT_NAMES: Record<string, { name: string; address: string }> = {
@@ -106,8 +106,10 @@ function VeDangDoContent() {
       spotId: activeDbItem.slot_code,
       vehicleId: String(activeDbItem.vehicle_id || "1"),
       status: activeDbItem.status,
+      startTime: activeDbItem.start_time,
+      endTime: activeDbItem.expected_end_time,
       holdExpiresAt: activeDbItem.hold_expires_at ? new Date(activeDbItem.hold_expires_at).getTime() : Date.now() + 10 * 60 * 1000,
-      arrivalExpiresAt: activeDbItem.arrival_expires_at ? new Date(activeDbItem.arrival_expires_at).getTime() : Date.now() + 20 * 60 * 1000,
+      arrivalExpiresAt: activeDbItem.arrival_expires_at ? new Date(activeDbItem.arrival_expires_at).getTime() : 0,
       createdAt: new Date(activeDbItem.created_at || Date.now()).getTime(),
     } as Booking : null);
 
@@ -120,6 +122,8 @@ function VeDangDoContent() {
   const paidSeconds = effectiveBooking?.arrivalExpiresAt
     ? Math.max(0, Math.ceil((effectiveBooking.arrivalExpiresAt - now) / 1000))
     : 0;
+  const entryOpensAt = effectiveBooking?.startTime ? new Date(effectiveBooking.startTime).getTime() : 0;
+  const entryNotOpen = !!entryOpensAt && now < entryOpensAt;
 
   const holdSeconds = effectiveBooking?.holdExpiresAt
     ? Math.max(0, Math.ceil((effectiveBooking.holdExpiresAt - now) / 1000))
@@ -158,9 +162,9 @@ function VeDangDoContent() {
   const isEntered = effectiveBooking?.status === "entered";
 
   return (
-    <div className="relative w-full min-h-screen bg-[#F1F5F9] font-sans flex flex-col text-slate-800">
+    <div className="relative w-full h-full min-h-full overflow-hidden bg-[#F1F5F9] font-sans flex flex-col text-slate-800">
       {/* Header */}
-      <header className="pt-3 pb-3 px-5 flex items-center justify-between">
+      <header className="pt-3 pb-3 px-5 shrink-0 flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-lg bg-blue-600 text-white font-black text-xs flex items-center justify-center shadow-sm">
@@ -182,7 +186,7 @@ function VeDangDoContent() {
       </header>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-5 pb-24 space-y-4 pt-1">
+      <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pb-4 space-y-4 pt-1">
         {effectiveBooking && lotInfo ? (
           <div className="bg-white rounded-2xl shadow-md border border-slate-200/80 overflow-hidden">
             {/* Header Status Bar */}
@@ -210,7 +214,7 @@ function VeDangDoContent() {
                 ) : isEntered ? (
                   <span>Đang đỗ: <strong className="text-white font-mono">{formatTime(parkedSeconds)}</strong></span>
                 ) : (
-                  <span>Hạn đến: <strong className="text-white font-mono">{formatMinSec(paidSeconds)}</strong></span>
+                  <span>{entryNotOpen ? "Giờ vào: " : "Hạn đến: "}<strong className="text-white font-mono">{entryNotOpen ? new Date(entryOpensAt).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : formatMinSec(paidSeconds)}</strong></span>
                 )}
               </div>
             </div>
@@ -320,7 +324,7 @@ function VeDangDoContent() {
                     </button>
                     <button
                       onClick={() => {
-                        const lot = lots.find((l) => String(l.id) === effectiveBooking.lotId) || lots[0];
+                        const lot = findFallbackLot(effectiveBooking.lotId);
                         const query = encodeURIComponent(`${lot.name}, ${lot.address}`);
                         window.open(`https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=driving`, "_blank");
                       }}
@@ -414,7 +418,7 @@ function VeDangDoContent() {
 
 export default function VeDangDoPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#F1F5F9]" />}>
+    <Suspense fallback={<div className="h-full bg-[#F1F5F9]" />}>
       <VeDangDoContent />
     </Suspense>
   );

@@ -1,0 +1,1080 @@
+.shell {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    min-height: 100dvh;
+    background: #f8fafc;
+    font-size: 14px;
+    color: #0f172a;
+}
+
+.sidebar {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    padding: 20px 12px 16px;
+    background: white;
+    border-right: 1px solid #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    box-shadow: 0 1px 5px rgba(15, 23, 42, 0.015);
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 76px;
+    margin: -20px -12px 0;
+    padding: 0 16px;
+    border-bottom: 1px solid #e2e8f0;
+    flex-shrink: 0;
+}
+
+.brandIdentity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.brandText {
+    min-width: 0;
+    height: 40px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 2px 0;
+}
+
+.brandMark {
+    background: #2563eb;
+    border-radius: 12px;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    font-size: 20px;
+    font-weight: 800;
+    color: white;
+    box-shadow: 0 3px 10px rgba(37, 99, 235, 0.18);
+}
+
+.brand b {
+    display: block;
+    font-size: 17px;
+    font-weight: 800;
+    line-height: 1;
+    color: #0f172a;
+    letter-spacing: -.02em;
+}
+
+.brand small {
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    text-transform: uppercase;
+    color: #94a3b8;
+    letter-spacing: .09em;
+    white-space: nowrap;
+}
+
+.brandBadge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid #bfdbfe;
+    background: #eff6ff;
+    color: #2563eb;
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.sidebar nav {
+    display: grid;
+    gap: 5px;
+}
+
+.sidebar nav a,
+.settingsLink {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 42px;
+    padding: 11px 13px;
+    border-radius: 11px;
+    color: #475569;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+
+.sidebar a[aria-current=page] {
+    color: #2563eb;
+    background: #eff6ff;
+    border-color: rgba(191, 219, 254, 0.65);
+    font-weight: 700;
+    box-shadow: 0 1px 3px rgba(37, 99, 235, 0.035);
+}
+
+.sidebar a[aria-current=page]::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 4px;
+    border-radius: 0 4px 4px 0;
+    background: #2563eb;
+}
+
+.sidebar nav a:hover:not([aria-current=page]),
+.settingsLink:hover:not([aria-current=page]) {
+    background: #f1f5f9;
+    color: #0f172a;
+}
+
+.bottom {
+    margin-top: auto;
+    display: grid;
+    gap: 12px;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 14px;
+}
+
+.account {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 8px 6px;
+    border-radius: 12px;
+}
+
+.avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    color: #ffffff;
+    background: #2563eb;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.account b {
+    display: block;
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.account small {
+    color: #64748b;
+    font-size: 11px;
+}
+
+.signOutButton {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.signOutButton:hover {
+    border-color: #fecaca;
+    background: #fef2f2;
+    color: #dc2626;
+}
+
+.workspace {
+    min-width: 0;
+}
+
+.header {
+    min-height: 72px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 12px clamp(18px, 3vw, 42px);
+    background: white;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+.header label {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+}
+
+.header label svg {
+    color: #2563eb;
+}
+
+.header small {
+    display: block;
+    color: #94a3b8;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .05em;
+}
+
+.header select {
+    border: 0;
+    background: transparent;
+    font-weight: 700;
+    font-size: 13px;
+    color: #0f172a;
+    min-width: 180px;
+    max-width: 100%;
+    padding: 4px 0;
+}
+
+.main {
+    max-width: 1600px;
+    margin: auto;
+    padding: 26px clamp(18px, 3vw, 42px) 48px;
+}
+
+.heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    margin: 0 0 24px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+.heading h1 {
+    font-size: clamp(21px, 1.65vw, 26px);
+    font-weight: 800;
+    letter-spacing: -.03em;
+    color: #0f172a;
+}
+
+.heading p {
+    color: #64748b;
+    margin-top: 6px;
+    font-size: 13px;
+    line-height: 1.65;
+}
+
+.notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 13px 16px;
+    color: #516382;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-radius: 12px;
+    line-height: 1.7;
+    font-size: 12.5px;
+    margin-bottom: 20px;
+}
+
+.notice svg {
+    flex-shrink: 0;
+    color: #2563eb;
+    margin-top: 2px;
+}
+
+.notice button {
+    margin-left: auto;
+    color: #2563eb;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.primary,
+.secondary,
+.danger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border-radius: 9px;
+    min-height: 38px;
+    padding: 8px 15px;
+    font-size: 12.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: background-color .15s ease, border-color .15s ease;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.035);
+}
+
+.primary {
+    background: #2563eb;
+    color: white;
+    border: 1px solid #2563eb;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.15);
+}
+
+.primary:hover {
+    background: #1d4ed8;
+}
+
+.secondary {
+    background: white;
+    border: 1px solid #e2e8f0;
+    color: #0f172a;
+}
+
+.secondary:hover {
+    background: #f1f5f9;
+}
+
+.danger {
+    color: #dc2626;
+    background: #fee2e2;
+    border: 1px solid transparent;
+}
+
+.danger:hover {
+    background: #fecaca;
+}
+
+.primary:disabled,
+.secondary:disabled,
+.danger:disabled {
+    opacity: .55;
+}
+
+.cards {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 20px;
+    margin: 0 0 22px;
+}
+
+.card,
+.panel,
+.lotCard {
+    background: white;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    box-shadow: 0 2px 5px rgba(15, 23, 42, 0.025);
+}
+
+.card {
+    padding: 20px;
+    transition: transform .2s ease, box-shadow .2s ease;
+}
+
+.card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 9px 21px rgba(15, 23, 42, 0.055);
+}
+
+.card small {
+    display: block;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+}
+
+.card strong {
+    display: block;
+    margin: 10px 0 6px;
+    font-size: clamp(22px, 1.9vw, 27px);
+    line-height: 1.2;
+    color: #0f172a;
+    font-weight: 800;
+    letter-spacing: -.025em;
+}
+
+.card p {
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.5;
+}
+
+.panel {
+    padding: 22px 24px;
+    margin-bottom: 20px;
+    min-width: 0;
+}
+
+.panel h2 {
+    font-size: 16px;
+    font-weight: 800;
+    color: #0f172a;
+}
+
+.panelHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.panelHead small {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    color: #64748b;
+}
+
+.toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 18px 0;
+}
+
+.toolbar input,
+.toolbar select {
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #f8fafc;
+    padding: 10px 12px;
+    font-size: 13px;
+    color: #0f172a;
+}
+
+.toolbar input:focus,
+.toolbar select:focus {
+    background: white;
+    border-color: #2563eb;
+}
+
+.toolbar input {
+    min-width: 240px;
+    flex: 1;
+}
+
+.toolbar svg {
+    color: #64748b;
+}
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 7px;
+    padding: 4px 9px;
+    background: #eff6ff;
+    color: #2563eb;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.badge[data-state=active],
+.badge[data-state=available],
+.badge[data-state=success],
+.badge[data-state=completed] {
+    background: #dcfce7;
+    color: #16a34a;
+}
+
+.badge[data-state=holding],
+.badge[data-state=paid],
+.badge[data-state=pending] {
+    background: #fef3c7;
+    color: #b45309;
+}
+
+.badge[data-state=occupied],
+.badge[data-state=failed],
+.badge[data-state=rejected],
+.badge[data-state=cancelled],
+.badge[data-state=forfeited] {
+    background: #fee2e2;
+    color: #dc2626;
+}
+
+.badge[data-state=unavailable],
+.badge[data-state=inactive] {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.tableScroll {
+    overflow-x: auto;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    color: #334155;
+}
+
+.table th {
+    text-align: left;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    background: #f8fafc;
+    padding: 12px 14px;
+    border-bottom: 1px solid #e2e8f0;
+    white-space: nowrap;
+}
+
+.table td {
+    padding: 14px;
+    border-bottom: 1px solid #f1f5f9;
+    vertical-align: middle;
+}
+
+.table tbody tr:hover {
+    background: #f8fafc;
+}
+
+.table td b {
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.table td small {
+    display: block;
+    color: #64748b;
+    font-size: 11.5px;
+    margin-top: 3px;
+}
+
+.table button {
+    color: #2563eb;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.slotActions {
+    display: flex;
+    gap: 12px;
+}
+
+.table button.slotDelete {
+    color: #b91c1c;
+}
+
+.slotActions button:disabled {
+    opacity: .5;
+}
+
+.empty {
+    padding: 36px 20px;
+    text-align: center;
+    color: #7c8ca5;
+}
+
+.pagination {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: flex-end;
+    color: #94a3b8;
+    font-size: 10px;
+    margin-top: 16px;
+}
+
+.twoColumns {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 20px;
+}
+
+.lotGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+}
+
+.lotCard {
+    overflow: hidden;
+}
+
+.lotCover {
+    height: 140px;
+    background: linear-gradient(120deg, #dce9ff, #eff6ff);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #90b3eb;
+}
+
+.lotCover svg {
+    width: 60px;
+    height: 60px;
+}
+
+.lotBody {
+    padding: 20px;
+}
+
+.lotBody h2 {
+    font-size: 18px;
+    font-weight: 750;
+    margin: 12px 0 8px;
+}
+
+.lotBody p {
+    font-size: 11px;
+    line-height: 1.8;
+    color: #64748b;
+}
+
+.lotMeta {
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin: 16px 0;
+    font-size: 11px;
+}
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 9px;
+    margin-top: 16px;
+}
+
+.gridCanvas {
+    background-color: #f8fbff;
+    background-image: radial-gradient(#cbd9ed 1px, transparent 1px);
+    background-size: 20px 20px;
+    border: 1px solid #e0eaf6;
+    border-radius: 12px;
+    overflow: auto;
+    padding: 24px;
+    max-height: 560px;
+}
+
+.grid {
+    display: grid;
+    gap: 12px;
+    min-width: max-content;
+}
+
+.slot {
+    width: 88px;
+    min-height: 76px;
+    background: #ecfdf5;
+    border: 1px solid #86efac;
+    color: #15803d;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    padding: 8px 4px;
+    font-size: 11px;
+}
+
+.slot small {
+    font-size: 9px;
+}
+
+.slot[data-state=holding] {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #a16207;
+}
+
+.slot[data-state=occupied] {
+    background: #fff1f2;
+    border-color: #fda4af;
+    color: #e11d48;
+}
+
+.slot[data-state=unavailable] {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #64748b;
+}
+
+.legend {
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+}
+
+.note {
+    font-size: 11px;
+    line-height: 1.85;
+    color: #64748b;
+}
+
+.warning {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #92400e;
+    border-radius: 10px;
+    padding: 15px;
+    margin-bottom: 20px;
+    font-size: 11px;
+    line-height: 1.9;
+}
+
+.warning ul {
+    padding-left: 18px;
+    margin: 6px 0;
+}
+
+.definition {
+    margin: 0;
+}
+
+.definition>div {
+    display: grid;
+    grid-template-columns: 160px minmax(0, 1fr);
+    gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid #eef2f7;
+    font-size: 12px;
+}
+
+.definition dt {
+    color: #64748b;
+}
+
+.definition dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.definition code {
+    font-size: 10px;
+}
+
+.json {
+    margin: 12px 0 0;
+    border-radius: 8px;
+    background: #f6f8fc;
+    padding: 14px;
+    font-size: 11px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.form {
+    display: grid;
+    gap: 15px;
+}
+
+.field {
+    display: grid;
+    gap: 7px;
+    color: #53627a;
+    font-size: 12px;
+}
+
+.field input,
+.field select,
+.field textarea {
+    width: 100%;
+    min-height: 40px;
+    border: 1px solid #cfdbea;
+    background: white;
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 12px;
+    color: #172f50;
+}
+
+.field input:read-only {
+    background: #f1f5f9;
+}
+
+.columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.choices {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 14px;
+    display: flex;
+    gap: 20px;
+}
+
+.choices legend {
+    font-size: 12px;
+    padding: 0 5px;
+}
+
+.choices label,
+.check {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+}
+
+.error {
+    border: 1px solid #fecaca;
+    background: #fff1f2;
+    color: #b91c1c;
+    padding: 12px;
+    border-radius: 8px;
+    font-size: 12px;
+}
+
+.bar {
+    display: flex;
+    height: 14px;
+    overflow: hidden;
+    background: #eff3fa;
+    border-radius: 12px;
+    margin: 18px 0;
+}
+
+.bar span {
+    min-width: 0;
+}
+
+.timeline {
+    border-left: 2px solid #e2ebf8;
+    margin: 18px 8px;
+    padding-left: 23px;
+}
+
+.timeline article {
+    padding: 0 0 24px;
+    position: relative;
+}
+
+.timeline article:before {
+    content: '';
+    position: absolute;
+    left: -30px;
+    top: 4px;
+    border: 4px solid #eff6ff;
+    background: #2563eb;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+}
+
+.timeline small {
+    color: #94a3b8;
+}
+
+.timeline b {
+    display: block;
+    margin: 4px 0;
+}
+
+.profileHero {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 10px 0 24px;
+}
+
+.profileHero .avatar {
+    width: 65px;
+    height: 65px;
+    font-size: 23px;
+}
+
+.profileHero h2 {
+    font-size: 20px;
+}
+
+.profileHero p {
+    color: #64748b;
+    margin-top: 5px;
+}
+
+.mobileMenu {
+    display: none;
+}
+
+.closeMenu {
+    display: none;
+}
+
+.overlay {
+    display: none;
+}
+
+.shell button:focus-visible,
+.shell a:focus-visible,
+.shell input:focus-visible,
+.shell select:focus-visible {
+    outline: 3px solid #93c5fd;
+    outline-offset: 3px;
+}
+
+@media(max-width:1100px) {
+    .cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .shell {
+        grid-template-columns: 218px minmax(0, 1fr);
+    }
+
+    .main {
+        padding: 22px;
+    }
+
+    .header {
+        padding: 12px 22px;
+    }
+
+    .twoColumns {
+        grid-template-columns: 1fr;
+    }
+
+    .lotGrid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media(max-width:760px) {
+    .shell {
+        grid-template-columns: 1fr;
+    }
+
+    .sidebar {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 248px;
+        z-index: 60;
+        transform: translateX(-100%);
+        visibility: hidden;
+    }
+
+    .sidebarOpen {
+        transform: none;
+        visibility: visible;
+    }
+
+    .overlay {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: #0f172a70;
+        z-index: 55;
+    }
+
+    .mobileMenu {
+        display: block;
+        padding: 4px;
+        color: #2563eb;
+    }
+
+    .closeMenu {
+        display: block;
+        position: absolute;
+        right: 12px;
+        top: 12px;
+    }
+
+    .header {
+        padding: 12px 16px;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .header label {
+        flex: 1;
+    }
+
+    .header select {
+        min-width: 0;
+        width: 190px;
+    }
+
+    .main {
+        padding: 18px 14px;
+    }
+
+    .heading {
+        align-items: flex-start;
+        flex-wrap: wrap;
+    }
+
+    .heading h1 {
+        font-size: 23px;
+    }
+
+    .cards {
+        gap: 10px;
+    }
+
+    .card {
+        padding: 16px;
+    }
+
+    .card strong {
+        font-size: 24px;
+    }
+
+    .panel {
+        padding: 16px;
+    }
+
+    .notice {
+        flex-wrap: wrap;
+    }
+
+    .notice button {
+        margin-left: 26px;
+    }
+
+    .definition>div {
+        grid-template-columns: 110px minmax(0, 1fr);
+    }
+
+    .columns {
+        grid-template-columns: 1fr;
+    }
+
+    .choices {
+        flex-wrap: wrap;
+    }
+}
+
+.lotName {
+    color: inherit;
+    font: inherit;
+    text-align: left;
+}
+
+.lotName:hover {
+    color: #2563eb;
+}
+
+.lotBody .lotAvailable {
+    margin-top: 14px;
+    color: #059669;
+    font-weight: 700;
+}
