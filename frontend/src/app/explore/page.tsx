@@ -34,7 +34,7 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 import { lots, Lot } from "@/lib/mock/lots";
-import { getLotsApi, getReservationsApi, releaseSpotApi } from "@/lib/api";
+import { getLotSlotsApi, getLotsApi, getReservationsApi, releaseSpotApi } from "@/lib/api";
 import { useStore } from "@/store";
 import BottomSheet from "@/components/ui/BottomSheet";
 import { getCurrentLotRate } from "@/lib/pricing";
@@ -192,11 +192,20 @@ function ExploreContent() {
 
   // Real lots from API with 5s Auto-refresh Polling
   const [lotsList, setLotsList] = useState<Lot[]>(lots);
+  const [lotPreviews, setLotPreviews] = useState<Record<string, Array<{ id: string; status: string }>>>({});
   useEffect(() => {
     const fetchLots = () => {
       getLotsApi().then((data) => {
         if (data && data.length > 0) {
           setLotsList(data);
+          void Promise.all(data.map(async (lot) => {
+            try {
+              const slots = await getLotSlotsApi(lot.id);
+              return [lot.id, slots.slice(0, 8).map((slot: { id: string; status: string }) => ({ id: String(slot.id), status: String(slot.status) }))] as const;
+            } catch {
+              return [lot.id, []] as const;
+            }
+          })).then((entries) => setLotPreviews(Object.fromEntries(entries)));
         }
       }).catch(() => { });
     };
@@ -988,6 +997,8 @@ function ExploreContent() {
               const availableCount = lot.available?.total ?? 0;
               const isFull = availableCount === 0;
               const activeRate = getCurrentLotRate(lot.id, lot.price);
+              const preview = lotPreviews[lot.id] || [];
+              const previewFree = preview.filter((slot) => slot.status === "empty").length;
 
               return (
                 <div
@@ -1057,26 +1068,24 @@ function ExploreContent() {
                       <div className="text-[9px] font-bold text-slate-400 mb-1.5 flex items-center justify-between">
                         <span>SƠ ĐỒ TRỰC QUAN</span>
                         <span className={isFull ? "text-rose-600" : "text-emerald-600"}>
-                          {isFull ? "HẾT CHỖ" : `${Math.min(availableCount, 8)}/8 TRỐNG`}
+                          {preview.length ? `${previewFree}/${preview.length} TRỐNG` : "ĐANG TẢI"}
                         </span>
                       </div>
                       <div className="grid grid-cols-4 gap-1.5">
-                        {["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"].map((code, idx) => {
-                          const isOccupied = isFull || idx >= (availableCount % 8 === 0 && availableCount > 0 ? 8 : (availableCount % 8) + 1);
-                          return (
-                            <div
-                              key={code}
-                              className={clsx(
-                                "h-5 rounded-md border text-[9px] font-bold flex items-center justify-center",
-                                isOccupied
-                                  ? "border-rose-400 bg-rose-100 text-rose-700"
-                                  : "border-emerald-500 bg-emerald-100 text-emerald-700"
-                              )}
-                            >
-                              {code}
-                            </div>
-                          );
-                        })}
+                        {preview.map((slot) => (
+                          <div
+                            key={slot.id}
+                            className={clsx(
+                              "h-5 rounded-md border text-[9px] font-bold flex items-center justify-center",
+                              slot.status === "empty" ? "border-emerald-500 bg-emerald-100 text-emerald-700"
+                                : slot.status === "occupied" ? "border-rose-400 bg-rose-100 text-rose-700"
+                                : slot.status === "holding" ? "border-amber-400 bg-amber-100 text-amber-800"
+                                : "border-slate-300 bg-slate-100 text-slate-500"
+                            )}
+                          >
+                            {slot.id}
+                          </div>
+                        ))}
                       </div>
                     </div>
                   </div>
