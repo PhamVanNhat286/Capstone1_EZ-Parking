@@ -16,7 +16,8 @@ import { user, users, userStatus } from '../controllers/users';
 import { getAdminProfile } from '../controllers/utils';
 import { ensureDatabaseSeeded, first, isDbConnectionError } from '../db/pool';
 
-const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 ngày (đồng bộ với JWT Customer & Partner)
+const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 const MAX_SESSIONS = 500;
 const JWT_SECRET = cfg.JWT_SECRET || 'ezspace_jwt_secret_capstone_2026';
 
@@ -27,7 +28,15 @@ interface SessionState {
   userId?: number;
 }
 
+interface SignedSessionPayload {
+  type: 'admin_session';
+  sid: string;
+  csrf: string;
+  userId?: number;
+}
+
 const sessions = new Map<string, SessionState>();
+const revokedSids = new Map<string, number>();
 
 function pruneExpiredSessions(now = Date.now()): void {
   for (const [id, ses] of sessions.entries()) {
@@ -40,6 +49,25 @@ function pruneExpiredSessions(now = Date.now()): void {
     if (!oldest) break;
     sessions.delete(oldest);
   }
+  for (const [id, revokedAt] of revokedSids.entries()) {
+    if (now - revokedAt > SESSION_TTL_MS) {
+      revokedSids.delete(id);
+    }
+  }
+}
+
+function setSessionCookie(res: Response, ses: SessionState): void {
+  const payload: SignedSessionPayload = {
+    type: 'admin_session',
+    sid: ses.sid,
+    csrf: ses.csrf,
+    ...(ses.userId ? { userId: ses.userId } : {})
+  };
+  const signedCookie = jwt.sign(payload, JWT_SECRET, { expiresIn: SESSION_TTL_SECONDS });
+  res.setHeader(
+    'Set-Cookie',
+    `ez_admin_pg=${signedCookie}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_SECONDS}`
+  );
 }
 
 function createFreshSession(res: Response, userId?: number): SessionState {
@@ -52,28 +80,68 @@ function createFreshSession(res: Response, userId?: number): SessionState {
     ...(userId ? { userId } : {})
   };
   sessions.set(sid, ses);
-  res.setHeader(
-    'Set-Cookie',
-    `ez_admin_pg=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800`
-  );
+  setSessionCookie(res, ses);
   return ses;
+}
+
+function parseCookies(cookieHeader: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) out[key] = val;
+  }
+  return out;
 }
 
 function getOrCreateSession(req: Request, res: Response): SessionState {
   pruneExpiredSessions();
-  const cookies = Object.fromEntries(
-    (req.headers.cookie || '')
-      .split(';')
-      .map(k => k.trim().split('=').slice(0, 2))
-      .filter(a => a.length === 2)
-  );
-  const sid = cookies.ez_admin_pg;
-  const ses = sid ? sessions.get(sid) : undefined;
-  if (!ses) {
+  const cookies = parseCookies(req.headers.cookie || '');
+  const rawCookie = cookies.ez_admin_pg;
+  if (!rawCookie) {
     return createFreshSession(res);
   }
-  ses.seen = Date.now();
-  return ses;
+
+  // 1) Tương thích cookie sid dạng thô trong RAM
+  const directSes = sessions.get(rawCookie);
+  if (directSes) {
+    directSes.seen = Date.now();
+    return directSes;
+  }
+
+  // 2) Xác thực cookie phiên đã ký JWT (giữ phiên bền 7 ngày kể cả khi server restart / sleep)
+  try {
+    const decoded = jwt.verify(rawCookie, JWT_SECRET) as Partial<SignedSessionPayload>;
+    if (
+      decoded &&
+      decoded.type === 'admin_session' &&
+      typeof decoded.sid === 'string' &&
+      typeof decoded.csrf === 'string' &&
+      !revokedSids.has(decoded.sid)
+    ) {
+      const existing = sessions.get(decoded.sid);
+      if (existing) {
+        existing.seen = Date.now();
+        return existing;
+      }
+      const restored: SessionState = {
+        sid: decoded.sid,
+        csrf: decoded.csrf,
+        seen: Date.now(),
+        ...(typeof decoded.userId === 'number' && Number.isSafeInteger(decoded.userId)
+          ? { userId: decoded.userId }
+          : {})
+      };
+      sessions.set(restored.sid, restored);
+      return restored;
+    }
+  } catch {
+    // Cookie hết hạn hoặc không hợp lệ -> cấp phiên mới bên dưới
+  }
+
+  return createFreshSession(res);
 }
 
 function normalizeQuery(query: Request['query']): Record<string, string> {
@@ -187,8 +255,10 @@ adminRouter.get(
         csrf: ses.csrf
       });
     } catch {
-      delete ses.userId;
-      sendJson(res, 200, { authenticated: false, csrf: ses.csrf });
+      revokedSids.set(ses.sid, Date.now());
+      sessions.delete(ses.sid);
+      const nextSes = createFreshSession(res);
+      sendJson(res, 200, { authenticated: false, csrf: nextSes.csrf });
     }
   })
 );
@@ -246,7 +316,8 @@ adminRouter.post(
       sendJson(res, 200, { ok: true, role: 'manager', token });
       return;
     }
-    // Nếu là Admin -> Xoay vòng phiên & lưu userId vào phiên mới
+    // Nếu là Admin -> Xoay vòng phiên & lưu userId vào phiên mới (7 ngày)
+    revokedSids.set(ses.sid, Date.now());
     sessions.delete(ses.sid);
     const nextSes = createFreshSession(res, Number(row.id));
     sendJson(res, 200, {
@@ -278,6 +349,7 @@ adminRouter.post(
         return;
       }
       const admin = await getAdminProfile(Number(decoded.id));
+      revokedSids.set(ses.sid, Date.now());
       sessions.delete(ses.sid);
       const nextSes = createFreshSession(res, admin.id);
       sendJson(res, 200, {
@@ -298,6 +370,7 @@ adminRouter.post(
   '/admin/logout',
   handleAdminRoute(async (req, res, ses) => {
     if (!requireMutationGuards(req, res, ses)) return;
+    revokedSids.set(ses.sid, Date.now());
     delete ses.userId;
     sessions.delete(ses.sid);
     res.setHeader(
