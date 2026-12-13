@@ -91,7 +91,14 @@ function emptyBuckets(period: Period): RevenueBucket[] {
   return rows;
 }
 
-export function buildRevenueReport(payments: readonly Payment[], filter: RevenueFilter, commissionRate = 5) {
+const isCountedReceipt = (p: Payment) => p.status === 'success' && (p.payment_type === 'deposit' || p.payment_type === 'final');
+const isCountedRefund = (p: Payment) => p.payment_type === 'refund' && (p.status === 'success' || p.status === 'refunded');
+const computeSplit = (netCents: number, commissionPct: number) => {
+  const adminFee = Math.sign(netCents) * Math.round((Math.abs(netCents) * commissionPct) / 100);
+  return { adminFee, partnerRevenue: netCents - adminFee };
+};
+
+export function buildRevenueReport(payments: readonly Payment[], filter: RevenueFilter, commissionPct = 5) {
   let period: Period;
   try { period = periodFor(filter); } catch (error) {
     return { error: error instanceof Error ? error.message : 'Khoảng thời gian không hợp lệ.', period: null, payments: [] as Payment[], buckets: [] as RevenueBucket[], totals: zero(), fallbackDates: 0 };
@@ -107,7 +114,7 @@ export function buildRevenueReport(payments: readonly Payment[], filter: Revenue
     const { day } = revenueCalendar(p.paid_at ?? p.created_at);
     return day >= period.from && day <= period.to;
   }).sort((a, b) => Date.parse(b.paid_at ?? b.created_at) - Date.parse(a.paid_at ?? a.created_at));
-  // Accumulate integer cents to preserve numeric(12,2) values across buckets.
+  // Accumulate integer cents to preserve numeric(12,2) values across buckets and match Admin net-after-refund split.
   for (const p of selected) {
     const { day, hour } = revenueCalendar(p.paid_at ?? p.created_at);
     const key = period.group === 'hour' ? `${day}T${hour}` : period.group === 'day' ? day : period.group === 'month' ? day.slice(0, 7) : day.slice(0, 4);
@@ -115,41 +122,47 @@ export function buildRevenueReport(payments: readonly Payment[], filter: Revenue
     row.transactions++;
     totals.transactions++;
     if (!p.paid_at) fallbackDates++;
-    if (p.status !== 'success') continue;
     const amount = Math.round(p.amount * 100);
-    if (p.payment_type === 'refund') { row.refunds += amount; totals.refunds += amount; }
-    else {
-      // Round the 5% share once per successful receipt to SQL's two decimal places.
-      // Summing the same shares keeps day/month/year reports consistent.
-      const adminFee = Math.round(amount * commissionRate / 100);
-      row.receipts += amount; totals.receipts += amount;
-      row.adminFee += adminFee; totals.adminFee += adminFee;
-      row.partnerRevenue += amount - adminFee; totals.partnerRevenue += amount - adminFee;
+    if (isCountedRefund(p)) {
+      row.refunds += amount;
+      totals.refunds += amount;
+    } else if (isCountedReceipt(p)) {
+      row.receipts += amount;
+      totals.receipts += amount;
     }
   }
   for (const row of [...buckets, totals]) {
+    const net = row.receipts - row.refunds;
+    const split = computeSplit(net, commissionPct);
+    row.adminFee = split.adminFee / 100;
+    row.partnerRevenue = split.partnerRevenue / 100;
     row.receipts /= 100;
     row.refunds /= 100;
-    row.adminFee /= 100;
-    row.partnerRevenue /= 100;
   }
   return { error: '', period, payments: selected, buckets, totals, fallbackDates };
 }
 
 /**
- * All-time totals with the same rule as the revenue report: successful deposit/final payments are receipts,
- * Admin keeps 5% of each receipt (rounded per transaction), Partner keeps the rest; refunds are shown separately.
+ * All-time totals matching Admin: net = successful deposit/final minus refunded/success refunds,
+ * then Admin keeps `commissionPct`% of net and Partner keeps the remainder.
  */
-export function revenueTotals(payments: readonly Payment[], commissionRate = 5) {
-  const counted = payments.filter(p => p.status === 'success' && p.payment_type !== 'refund')
+export function revenueTotals(payments: readonly Payment[], commissionPct = 5) {
+  const counted = payments.filter(isCountedReceipt)
     .sort((a, b) => Date.parse(b.paid_at ?? b.created_at) - Date.parse(a.paid_at ?? a.created_at));
-  let receipts = 0, adminFee = 0, refunds = 0;
-  for (const p of counted) { const cents = Math.round(p.amount * 100); receipts += cents; adminFee += Math.round(cents * commissionRate / 100); }
-  for (const p of payments) if (p.status === 'success' && p.payment_type === 'refund') refunds += Math.round(p.amount * 100);
-  return { counted, receipts: receipts / 100, adminFee: adminFee / 100, partnerRevenue: (receipts - adminFee) / 100, refunds: refunds / 100 };
+  let receipts = 0, refunds = 0;
+  for (const p of counted) receipts += Math.round(p.amount * 100);
+  for (const p of payments) if (isCountedRefund(p)) refunds += Math.round(p.amount * 100);
+  const split = computeSplit(receipts - refunds, commissionPct);
+  return {
+    counted,
+    receipts: receipts / 100,
+    adminFee: split.adminFee / 100,
+    partnerRevenue: split.partnerRevenue / 100,
+    refunds: refunds / 100,
+  };
 }
 
-export function revenueSummaryRows(buckets: readonly RevenueBucket[], commissionRate = 5): unknown[][] {
-  return [['Kỳ', 'Thu thành công (VND)', `Phí Admin ${commissionRate}% (VND)`, 'Partner sau phí Admin (VND)', 'Hoàn tiền thành công (VND)', 'Số giao dịch'],
+export function revenueSummaryRows(buckets: readonly RevenueBucket[], commissionPct = 5): unknown[][] {
+  return [['Kỳ', 'Thu thành công (VND)', `Phí Admin ${commissionPct}% (VND)`, 'Partner sau phí Admin (VND)', 'Hoàn tiền thành công (VND)', 'Số giao dịch'],
     ...buckets.map(b => [b.label, b.receipts, b.adminFee, b.partnerRevenue, b.refunds, b.transactions])];
 }

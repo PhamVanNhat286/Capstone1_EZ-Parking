@@ -61,7 +61,7 @@ export function summarize(db: PartnerData, lotId: Id) {
   const ids = new Set(reservations.map(r => r.id));
   const payments = db.payments.filter(p => ids.has(p.reservation_id));
   const collected = payments.filter(p => p.status === 'success' && p.payment_type !== 'refund').reduce((n, p) => n + p.amount, 0);
-  const refunds = payments.filter(p => p.status === 'success' && p.payment_type === 'refund').reduce((n, p) => n + p.amount, 0);
+  const refunds = payments.filter(p => p.payment_type === 'refund' && (p.status === 'success' || p.status === 'refunded')).reduce((n, p) => n + p.amount, 0);
   return { registered: slots.length, active: active.length, available: active.filter(s => s.status === 'available').length, holding: active.filter(s => s.status === 'holding').length, occupied: active.filter(s => s.status === 'occupied').length, unavailable: slots.filter(s => !s.is_active || s.status === 'unavailable').length, reservations, payments, collected, refunds, net: collected - refunds, sessions: db.parking_sessions.filter(s => ids.has(s.reservation_id)) };
 }
 function logged(db: PartnerData, manager: Id, lot: Id, action: ManagerAction, entity: string, id: Id, before: unknown, after: unknown, note: string, now: string): PartnerData {
