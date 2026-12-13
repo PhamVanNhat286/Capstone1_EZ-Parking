@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Building2, CalendarClock, CarFront, Clock3, Info, Landmark, MapPin, ShieldCheck, Tag, Wallet, X } from "lucide-react";
-import { DEFAULT_PLATFORM_CONFIG, getLotByIdApi, getPlatformConfigApi, releaseSpotApi, type PlatformConfig } from "@/lib/api";
+import { ArrowLeft, Building2, CalendarClock, CarFront, ChevronRight, Clock3, Info, Landmark, MapPin, ShieldCheck, Tag, Wallet, X } from "lucide-react";
+import { applyReservationVoucherApi, DEFAULT_PLATFORM_CONFIG, getLotByIdApi, getPlatformConfigApi, getReservationsApi, getWalletApi, releaseSpotApi, type PlatformConfig } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
 import { useStore } from "@/store";
 import { calculateDetailedFee } from "@/lib/pricing";
@@ -34,8 +34,8 @@ export default function CheckoutPage() {
   const history = useStore((s) => s.history);
   const user = useStore((s) => s.user);
   const walletBalance = useStore((s) => s.walletBalance ?? 0);
+  const setWalletBalance = useStore((s) => s.setWalletBalance);
   const appliedVoucherCode = useStore((s) => s.appliedVoucherCode);
-  const applyVoucher = useStore((s) => s.applyVoucher);
   const clearVoucher = useStore((s) => s.clearVoucher);
   const releaseSpot = useStore((s) => s.releaseSpot);
   const addToast = useStore((s) => s.addToast);
@@ -44,9 +44,49 @@ export default function CheckoutPage() {
   const [method, setMethod] = useState<Method>("wallet");
   const [agree, setAgree] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const [promoInput, setPromoInput] = useState("");
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
+  const [dbHasPastPaidBooking, setDbHasPastPaidBooking] = useState<boolean | null>(null);
+  const methodStorageKey = `ez_checkout_method_${booking?.id || id}`;
+
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(methodStorageKey);
+      if (saved === "wallet" || saved === "vnpay" || saved === "bank") {
+        setMethod(saved);
+      }
+    } catch {
+      // ignore storage error
+    }
+  }, [methodStorageKey]);
+
+  const handleSelectMethod = (next: Method) => {
+    setMethod(next);
+    try {
+      window.sessionStorage.setItem(methodStorageKey, next);
+    } catch {
+      // ignore storage error
+    }
+  };
+
   useEffect(() => { void getPlatformConfigApi().then(setPlatformConfig); }, []);
+  useEffect(() => {
+    if (!user?.token) return;
+    let cancelled = false;
+    void getWalletApi(user.token).then((res) => {
+      if (!cancelled && res?.success && res.data?.balance !== undefined) {
+        setWalletBalance(Number(res.data.balance));
+      }
+    });
+    void getReservationsApi(user.token, "all", 20).then((res) => {
+      if (!cancelled && res?.success && Array.isArray(res.data)) {
+        const hasPast = res.data.some((r: { status?: string }) =>
+          ["paid", "entered", "completed"].includes(String(r.status || ""))
+        );
+        setDbHasPastPaidBooking(hasPast);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [user?.token, setWalletBalance]);
   const depositAmount = booking?.depositAmount ?? platformConfig.deposit_amount;
   const fallback = lots.find((l) => l.id === booking?.lotId) || lots[0];
   const [lotName, setLotName] = useState(fallback.name);
@@ -60,7 +100,7 @@ export default function CheckoutPage() {
 
   const bookingStart = parseBookingTime(booking?.startTime);
   const feeDetails = calculateDetailedFee(booking?.lotId || "1", bookingStart ? `${String(bookingStart.getHours()).padStart(2, "0")}:${String(bookingStart.getMinutes()).padStart(2, "0")}` : "", hours, rate, bookingStart || new Date());
-  const hasPastPaidBooking = history.some((h) => ["paid", "entered", "completed"].includes(h.status));
+  const hasPastPaidBooking = dbHasPastPaidBooking ?? history.some((h) => ["paid", "entered", "completed"].includes(h.status));
   const voucherCtx = {
     lotId: booking?.lotId,
     lotName,
@@ -78,28 +118,23 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (rawVoucher && !checkVoucherEligibility(rawVoucher, voucherCtx).eligible) {
       clearVoucher();
+      if (booking?.backendId && user?.token) {
+        void applyReservationVoucherApi(booking.backendId, null, method, user.token);
+      }
     }
-  }, [rawVoucher, method, booking?.lotId, vehicle?.type, hours, booking?.startTime, lotName, hasPastPaidBooking, clearVoucher]);
+  }, [rawVoucher, method, booking?.lotId, booking?.backendId, vehicle?.type, hours, booking?.startTime, lotName, hasPastPaidBooking, clearVoucher, user?.token]);
 
-  const handleApplyPromo = () => {
-    const trimmed = promoInput.trim().toUpperCase();
-    if (!trimmed) {
-      addToast("Vui lòng nhập mã ưu đãi", "error");
-      return;
-    }
-    const matched = findVoucherByCode(trimmed);
-    if (!matched) {
-      addToast(`Mã "${trimmed}" không hợp lệ hoặc đã hết hạn`, "error");
-      return;
-    }
-    const eligibility = checkVoucherEligibility(matched, voucherCtx);
-    if (!eligibility.eligible) {
-      addToast(eligibility.reason || "Đơn đặt chỗ chưa đủ điều kiện áp dụng mã này", "error");
-      return;
-    }
-    applyVoucher(matched.code);
-    setPromoInput("");
-  };
+  useEffect(() => {
+    if (!valid || !booking?.backendId || !user?.token || !appliedVoucher) return;
+    let cancelled = false;
+    void applyReservationVoucherApi(booking.backendId, appliedVoucher.code, method, user.token).then((res) => {
+      if (!cancelled && res && !res.success) {
+        clearVoucher();
+        if (res.message) addToast(res.message, "error");
+      }
+    });
+    return () => { cancelled = true; };
+  }, [valid, booking?.backendId, user?.token, appliedVoucher?.code, method, clearVoucher, addToast]);
 
   useEffect(() => { setReady(true); const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
   useEffect(() => {
@@ -201,7 +236,7 @@ export default function CheckoutPage() {
         ] as const).map((m) => (
           <button
             key={m.key}
-            onClick={() => setMethod(m.key)}
+            onClick={() => handleSelectMethod(m.key)}
             className={`w-full bg-white rounded-2xl p-3.5 flex items-center gap-3 border-2 text-left transition-all ${
               method === m.key ? "border-blue-600 shadow-sm" : "border-transparent"
             }`}
@@ -239,7 +274,7 @@ export default function CheckoutPage() {
             onClick={() => router.push(`/booking/vouchers?method=${method}`)}
             className="text-xs font-bold text-blue-600 hover:underline"
           >
-            Xem tất cả
+            {appliedVoucher ? "Đổi mã" : "Xem tất cả"}
           </button>
         </div>
         {appliedVoucher ? (
@@ -255,7 +290,12 @@ export default function CheckoutPage() {
             </div>
             <button
               type="button"
-              onClick={() => clearVoucher()}
+              onClick={() => {
+                clearVoucher();
+                if (booking?.backendId && user?.token) {
+                  void applyReservationVoucherApi(booking.backendId, null, method, user.token);
+                }
+              }}
               aria-label="Bỏ mã ưu đãi"
               className="w-7 h-7 rounded-full bg-white text-slate-500 hover:text-rose-600 grid place-items-center shrink-0 border border-emerald-200"
             >
@@ -263,22 +303,16 @@ export default function CheckoutPage() {
             </button>
           </div>
         ) : (
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={promoInput}
-              onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-              placeholder="Nhập mã (VD: CUOITUAN20)"
-              className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold uppercase outline-none focus:border-blue-500 focus:bg-white"
-            />
-            <button
-              type="button"
-              onClick={handleApplyPromo}
-              className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shrink-0"
-            >
-              Áp dụng
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => router.push(`/booking/vouchers?method=${method}`)}
+            className="w-full flex items-center justify-between gap-2 rounded-2xl border border-dashed border-slate-200 bg-slate-50 hover:bg-blue-50/50 hover:border-blue-300 px-3.5 py-3 text-left transition"
+          >
+            <span className="text-xs font-semibold text-slate-600">
+              Nhấn để xem và chọn mã ưu đãi
+            </span>
+            <ChevronRight size={16} className="text-slate-400 shrink-0" />
+          </button>
         )}
       </section>
       <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 space-y-3">

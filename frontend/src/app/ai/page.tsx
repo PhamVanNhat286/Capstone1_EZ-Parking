@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 import { useStore, AIMessage, getUserChatKey } from "@/store";
+import { GPS_CHANGE_EVENT, readGpsState, requestBrowserGps, setGpsDenied as markGpsDenied, setGpsOff } from "@/lib/gps";
 import { lots, Lot } from "@/lib/mock/lots";
 import {
   DEFAULT_PLATFORM_CONFIG,
@@ -147,6 +148,7 @@ function AIContent() {
 
   // User location (GPS)
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number; label?: string } | null>(null);
+  const [isGpsActive, setIsGpsActive] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [gpsDenied, setGpsDenied] = useState(false);
@@ -162,61 +164,62 @@ function AIContent() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const speechRecognitionRef = useRef<any>(null);
 
-  // Hàm lấy toạ độ thực tế từ browser
-  const fetchRealPosition = (isInteractive = false) => {
-    if (!navigator.geolocation) {
+  // Hàm lấy toạ độ thực tế từ browser (dùng chung lib/gps.ts)
+  const fetchRealPosition = async (isInteractive = false) => {
+    if (typeof window === "undefined" || !navigator.geolocation) {
       if (isInteractive) addToast("Trình duyệt không hỗ trợ định vị GPS", "error");
       return;
     }
+    if (isInteractive) {
+      setIsGpsActive(true);
+      setGpsDenied(false);
+    }
     setIsLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsLocating(false);
-        const latitude = pos.coords.latitude;
-        const longitude = pos.coords.longitude;
+    const result = await requestBrowserGps({ markActiveImmediately: isInteractive });
+    setIsLocating(false);
+
+    if (result.ok) {
+      setIsGpsActive(true);
+      setUserLocation({
+        latitude: result.coords.lat,
+        longitude: result.coords.lng,
+        label: "GPS của bạn",
+      });
+      setGpsDenied(false);
+      if (isInteractive) {
+        addToast("Đã định vị thành công!", "success");
+      }
+      return;
+    }
+
+    if (result.reason === "denied") {
+      setIsGpsActive(false);
+      setGpsDenied(true);
+      setUserLocation(null);
+      if (isInteractive) {
+        setShowGpsHelpModal(true);
+      }
+      return;
+    }
+
+    // Timeout / vị trí tạm không khả dụng (thường gặp trên máy tính): vẫn giữ GPS đang bật
+    const latest = readGpsState();
+    if (latest.status === "active" || isInteractive) {
+      setIsGpsActive(true);
+      setGpsDenied(false);
+      if (result.fallbackCoords) {
         setUserLocation({
-          latitude,
-          longitude,
+          latitude: result.fallbackCoords.lat,
+          longitude: result.fallbackCoords.lng,
           label: "GPS của bạn",
         });
-        setGpsDenied(false);
-        try {
-          const coordsStr = JSON.stringify({ lat: latitude, lng: longitude });
-          sessionStorage.setItem("ez_gps_coords", coordsStr);
-          sessionStorage.setItem("ez_gps_status", "active");
-          localStorage.setItem("ez_gps_coords", coordsStr);
-          localStorage.setItem("ez_gps_status", "active");
-          sessionStorage.removeItem("ezspace_gps_denied");
-        } catch { }
-        if (isInteractive) {
-          addToast("Đã định vị thành công!", "success");
-        }
-      },
-      (err) => {
-        setIsLocating(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsDenied(true);
-          setUserLocation(null);
-          try {
-            sessionStorage.setItem("ez_gps_status", "denied");
-            sessionStorage.removeItem("ez_gps_coords");
-            localStorage.setItem("ez_gps_status", "denied");
-            localStorage.removeItem("ez_gps_coords");
-            sessionStorage.setItem("ezspace_gps_denied", "true");
-          } catch { }
-          if (isInteractive) {
-            setShowGpsHelpModal(true);
-          }
-        } else {
-          if (isInteractive) {
-            addToast("Không thể lấy toạ độ GPS, bạn có thể chọn điểm bên dưới", "info");
-            setShowLocationPicker(true);
-          }
-        }
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
+      }
+      if (isInteractive) {
+        addToast("Đã bật định vị GPS", "success");
+      }
+    }
   };
 
   // Kiểm tra quyền GPS thực tế từ browser
@@ -230,75 +233,72 @@ function AIContent() {
       navigator.permissions
         .query({ name: "geolocation" as any })
         .then((permissionStatus) => {
-          // Lắng nghe thay đổi quyền khi user bật/tắt trong cài đặt trình duyệt
           permissionStatus.onchange = () => {
-            if (permissionStatus.state === "granted") {
-              fetchRealPosition(false);
+            const current = readGpsState();
+            if (permissionStatus.state === "granted" && current.status !== "off") {
+              void fetchRealPosition(false);
             } else if (permissionStatus.state === "denied") {
+              setIsGpsActive(false);
               setUserLocation(null);
               setGpsDenied(true);
-              try {
-                localStorage.removeItem("ez_gps_coords");
-                sessionStorage.removeItem("ez_gps_coords");
-                localStorage.setItem("ez_gps_status", "denied");
-                sessionStorage.setItem("ez_gps_status", "denied");
-              } catch { }
+              markGpsDenied();
             }
           };
 
-          if (permissionStatus.state === "granted") {
-            fetchRealPosition(false);
-          } else if (permissionStatus.state === "prompt") {
-            // Trình duyệt đang chờ hỏi quyền -> Kích hoạt hỏi quyền
-            fetchRealPosition(userAction);
-          } else if (permissionStatus.state === "denied") {
-            // Đang bị tắt / chặn trên trình duyệt
+          if (permissionStatus.state === "denied") {
+            setIsGpsActive(false);
             setUserLocation(null);
             setGpsDenied(true);
-            try {
-              localStorage.removeItem("ez_gps_coords");
-              sessionStorage.removeItem("ez_gps_coords");
-              localStorage.setItem("ez_gps_status", "denied");
-              sessionStorage.setItem("ez_gps_status", "denied");
-            } catch { }
+            markGpsDenied();
             if (userAction) {
               setShowGpsHelpModal(true);
             }
+          } else {
+            void fetchRealPosition(userAction);
           }
         })
         .catch(() => {
-          fetchRealPosition(userAction);
+          void fetchRealPosition(userAction);
         });
     } else {
-      fetchRealPosition(userAction);
+      void fetchRealPosition(userAction);
     }
   };
 
-  // Khởi động kiểm tra GPS khi vào trang (tôn trọng trạng thái tắt GPS của người dùng)
+  // Khởi động kiểm tra GPS khi vào trang (đồng bộ với Hồ sơ & Khám phá)
   useEffect(() => {
-    try {
-      const gpsStatus = sessionStorage.getItem("ez_gps_status");
-      const savedGps = sessionStorage.getItem("ez_gps_coords");
-      if (gpsStatus === "denied") {
+    const syncState = () => {
+      const state = readGpsState();
+      if (state.status === "off" || state.status === "denied") {
+        setIsGpsActive(false);
         setUserLocation(null);
         setGpsDenied(true);
-        return;
+        return state;
       }
-      if (gpsStatus === "active" && savedGps) {
-        const coords = JSON.parse(savedGps);
-        if (typeof coords?.lat === "number" && typeof coords?.lng === "number") {
+      if (state.status === "active") {
+        setIsGpsActive(true);
+        setGpsDenied(false);
+        if (state.coords) {
           setUserLocation({
-            latitude: coords.lat,
-            longitude: coords.lng,
+            latitude: state.coords.lat,
+            longitude: state.coords.lng,
             label: "GPS của bạn",
           });
-          setGpsDenied(false);
-          return;
         }
+        return state;
       }
-    } catch { }
+      return state;
+    };
 
-    checkAndRequestGps(false);
+    const initial = syncState();
+    if (initial.status === "unset") {
+      checkAndRequestGps(false);
+    } else if (initial.status === "active" && !initial.coords) {
+      void fetchRealPosition(false);
+    }
+
+    window.addEventListener(GPS_CHANGE_EVENT, syncState);
+    return () => window.removeEventListener(GPS_CHANGE_EVENT, syncState);
   }, []);
 
   // Auto scroll to bottom
@@ -322,12 +322,20 @@ function AIContent() {
     }
   }, [searchParams]);
 
-  // Web Speech API check
+  // Web Speech API check & cleanup on unmount
   useEffect(() => {
     if (typeof window !== "undefined") {
       const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
       if (SpeechRecognition) setHasSpeech(true);
     }
+    return () => {
+      try {
+        speechRecognitionRef.current?.stop();
+      } catch {
+        // ignore stop error
+      }
+      speechRecognitionRef.current = null;
+    };
   }, []);
 
   const handleSpeech = () => {
@@ -340,12 +348,19 @@ function AIContent() {
     }
 
     if (isListeningSpeech) {
+      try {
+        speechRecognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      speechRecognitionRef.current = null;
       setIsListeningSpeech(false);
       return;
     }
 
     try {
       const recognition = new SpeechRecognition();
+      speechRecognitionRef.current = recognition;
       recognition.lang = "vi-VN";
       recognition.continuous = false;
       recognition.interimResults = false;
@@ -360,11 +375,13 @@ function AIContent() {
         if (transcript.trim()) {
           setInput((prev) => (prev ? `${prev} ${transcript.trim()}` : transcript.trim()));
         }
+        speechRecognitionRef.current = null;
         setIsListeningSpeech(false);
       };
 
       recognition.onerror = (e: any) => {
         console.warn("Speech error in AI:", e.error);
+        speechRecognitionRef.current = null;
         setIsListeningSpeech(false);
         if (e.error === "not-allowed" || e.error === "permission-denied") {
           addToast("Vui lòng cấp quyền Microphone trong trình duyệt để thu âm", "error");
@@ -376,12 +393,14 @@ function AIContent() {
       };
 
       recognition.onend = () => {
+        speechRecognitionRef.current = null;
         setIsListeningSpeech(false);
       };
 
       recognition.start();
     } catch (err: any) {
       console.warn("Speech error in AI:", err);
+      speechRecognitionRef.current = null;
       setIsListeningSpeech(false);
       addToast("Không thể khởi động micro thu âm", "error");
     }
@@ -403,41 +422,21 @@ function AIContent() {
     const trimmed = textToSend.trim();
     if (!trimmed) return;
 
-    // Check GPS: If not denied and not yet available, try silently fetching location
-    if (!gpsDenied && !userLocation && typeof window !== "undefined" && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            const latitude = pos.coords.latitude;
-            const longitude = pos.coords.longitude;
-            setUserLocation({
-              latitude,
-              longitude,
-              label: "GPS của bạn",
-            });
-            setGpsDenied(false);
-            try {
-              const coordsStr = JSON.stringify({ lat: latitude, lng: longitude });
-              sessionStorage.setItem("ez_gps_coords", coordsStr);
-              sessionStorage.setItem("ez_gps_status", "active");
-              localStorage.setItem("ez_gps_coords", coordsStr);
-              localStorage.setItem("ez_gps_status", "active");
-              sessionStorage.removeItem("ezspace_gps_denied");
-            } catch { }
-          },
-          (err) => {
-            if (err.code === err.PERMISSION_DENIED) {
-              setGpsDenied(true);
-              try {
-                sessionStorage.setItem("ez_gps_status", "denied");
-                sessionStorage.removeItem("ez_gps_coords");
-                localStorage.setItem("ez_gps_status", "denied");
-                localStorage.removeItem("ez_gps_coords");
-                sessionStorage.setItem("ezspace_gps_denied", "true");
-              } catch { }
-            }
-          },
-          { enableHighAccuracy: true, timeout: 4000 }
-        );
+    // Check GPS: nếu user không tắt GPS và chưa có tọa độ thì lấy nhẹ nhàng qua lib/gps.ts
+    const currentGps = readGpsState();
+    if (!gpsDenied && !userLocation && currentGps.status !== "off" && currentGps.status !== "denied") {
+      void requestBrowserGps({ timeout: 5000 }).then((res) => {
+        if (res.ok) {
+          setUserLocation({
+            latitude: res.coords.lat,
+            longitude: res.coords.lng,
+            label: "GPS của bạn",
+          });
+          setGpsDenied(false);
+        } else if (res.reason === "denied") {
+          setGpsDenied(true);
+        }
+      });
     }
 
     // 1. Add User message
@@ -507,7 +506,8 @@ function AIContent() {
       console.warn("Using fallback AI response:", err);
       const res = getFallbackResponse(
         trimmed,
-        userLocation ? { latitude: userLocation.latitude, longitude: userLocation.longitude } : undefined
+        userLocation ? { latitude: userLocation.latitude, longitude: userLocation.longitude } : undefined,
+        lotsList
       );
       const aiMsg: AIMessage = {
         id: `ai-${Date.now()}`,
@@ -539,21 +539,9 @@ function AIContent() {
       setBookingModal(null);
       return;
     }
-    holdSpot(
-      bookingModal.lotId,
-      bookingModal.slotCode,
-      activeVehicle.id,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      Date.now() + platformConfig.hold_timeout_minutes * 60 * 1000,
-      bookingModal.deposit
-    );
-    useStore.getState().clearToasts();
-    const targetSpot = bookingModal.slotCode;
+    const targetLotId = bookingModal.lotId;
     setBookingModal(null);
-    router.push(`/booking/${targetSpot}`);
+    router.push(`/lots/${encodeURIComponent(targetLotId)}`);
   };
 
   // Helper: Extract NLP Entity Chips from text
@@ -575,8 +563,10 @@ function AIContent() {
     return chips;
   };
 
+  const gpsOn = isGpsActive || Boolean(userLocation);
+
   return (
-    <div className="relative w-full h-full bg-[#F8FAFC] text-slate-800 font-sans flex flex-col overflow-hidden">
+    <div className="relative w-full h-full min-h-full bg-[#F8FAFC] text-slate-800 font-sans flex flex-col overflow-hidden">
 
       {/* Background Ambient Gradients */}
       <div className="absolute -top-24 -left-24 w-72 h-72 bg-blue-400/10 rounded-full blur-3xl pointer-events-none" />
@@ -962,11 +952,11 @@ function AIContent() {
                     <span
                       className={clsx(
                         "w-2.5 h-2.5 rounded-full shrink-0",
-                        userLocation ? "bg-emerald-500" : "bg-slate-300"
+                        gpsOn ? "bg-emerald-500" : "bg-slate-300"
                       )}
                     />
                     <span className="text-xs font-bold text-slate-800">
-                      {userLocation ? "GPS đang bật" : "GPS đang tắt"}
+                      {gpsOn ? "GPS đang bật" : "GPS đang tắt"}
                     </span>
                   </div>
                   <button
@@ -978,19 +968,15 @@ function AIContent() {
                   </button>
                 </div>
 
-                {userLocation ? (
+                {gpsOn ? (
                   <button
                     type="button"
                     onClick={() => {
+                      setGpsOff();
+                      setIsGpsActive(false);
                       setUserLocation(null);
                       setGpsDenied(true);
                       setShowLocationPicker(false);
-                      try {
-                        sessionStorage.setItem("ez_gps_status", "denied");
-                        sessionStorage.removeItem("ez_gps_coords");
-                        localStorage.setItem("ez_gps_status", "denied");
-                        localStorage.removeItem("ez_gps_coords");
-                      } catch { }
                       addToast("Đã tắt định vị GPS", "info");
                     }}
                     className="w-full py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold active:scale-95 transition cursor-pointer"
@@ -1058,10 +1044,10 @@ function AIContent() {
           <button
             type="button"
             onClick={() => setShowLocationPicker((prev) => !prev)}
-            title={userLocation ? "GPS đang bật - Bấm để bật/tắt" : "GPS đang tắt - Bấm để bật/tắt"}
+            title={gpsOn ? "GPS đang bật - Bấm để bật/tắt" : "GPS đang tắt - Bấm để bật/tắt"}
             className={clsx(
               "w-11 h-11 rounded-[14px] flex items-center justify-center transition-all shrink-0 active:scale-95 cursor-pointer border",
-              userLocation
+              gpsOn
                 ? "bg-blue-50 text-blue-600 border-blue-200 shadow-xs"
                 : "bg-slate-50 text-slate-400 border-slate-200 hover:text-blue-600 hover:border-blue-200"
             )}

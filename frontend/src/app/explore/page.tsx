@@ -33,6 +33,7 @@ import {
   Heart,
 } from "lucide-react";
 import { clsx } from "clsx";
+import { GPS_CHANGE_EVENT, readGpsState, requestBrowserGps, setGpsOff } from "@/lib/gps";
 import { lots, Lot } from "@/lib/mock/lots";
 import { getLotsApi, getReservationsApi, releaseSpotApi } from "@/lib/api";
 import { useStore } from "@/store";
@@ -73,6 +74,7 @@ function ExploreContent() {
   }>>([]);
   const addToast = useStore((s) => s.addToast);
   const cancelBooking = useStore((s) => s.cancelBooking);
+  const releaseSpot = useStore((s) => s.releaseSpot);
   const favoriteLots = useStore((s) => s.favoriteLots || []);
   const toggleFavoriteLot = useStore((s) => s.toggleFavoriteLot);
 
@@ -109,63 +111,70 @@ function ExploreContent() {
   const [isGpsActive, setIsGpsActive] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
 
-  const requestGpsLocation = (force = false) => {
-    if (typeof window !== "undefined" && "geolocation" in navigator) {
-      setIsLocating(true);
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const { latitude, longitude } = position.coords;
-          setUserLocation({ lat: latitude, lng: longitude });
-          setIsGpsActive(true);
-          setIsLocating(false);
-          setCurrentArea("Vị trí hiện tại");
-          try {
-            const coordsStr = JSON.stringify({ lat: latitude, lng: longitude });
-            sessionStorage.setItem("ez_gps_coords", coordsStr);
-            sessionStorage.setItem("ez_gps_status", "active");
-            localStorage.setItem("ez_gps_coords", coordsStr);
-            localStorage.setItem("ez_gps_status", "active");
-          } catch { }
-        },
-        (error) => {
-          setIsLocating(false);
-          setIsGpsActive(false);
-          setCurrentArea("");
-          setUserLocation(null);
-          try {
-            sessionStorage.setItem("ez_gps_status", "denied");
-            sessionStorage.removeItem("ez_gps_coords");
-          } catch { }
-          console.warn("Lỗi hoặc từ chối GPS:", error.message);
-        },
-        { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
-      );
+  const requestGpsLocation = async (userInitiated = false) => {
+    setIsLocating(true);
+    const result = await requestBrowserGps({ markActiveImmediately: userInitiated });
+    setIsLocating(false);
+
+    if (result.ok) {
+      setUserLocation({ lat: result.coords.lat, lng: result.coords.lng });
+      setIsGpsActive(true);
+      setCurrentArea("Vị trí hiện tại");
+      return;
+    }
+
+    if (result.reason === "denied") {
+      setIsGpsActive(false);
+      setCurrentArea("");
+      setUserLocation(null);
+      return;
+    }
+
+    // Lỗi tạm thời (timeout / unavailable trên desktop): giữ nguyên trạng thái bật nếu người dùng đang bật GPS
+    const latest = readGpsState();
+    if (latest.status === "active" || userInitiated) {
+      setIsGpsActive(true);
+      if (result.fallbackCoords) {
+        setUserLocation({ lat: result.fallbackCoords.lat, lng: result.fallbackCoords.lng });
+        setCurrentArea("Vị trí hiện tại");
+      } else {
+        setCurrentArea("Đà Nẵng");
+      }
     }
   };
 
-  // Tự động kiểm tra hoặc hỏi quyền vị trí khi vào app
+  // Đồng bộ trạng thái GPS thống nhất trên toàn ứng dụng
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const savedGps = sessionStorage.getItem("ez_gps_coords");
-      const gpsStatus = sessionStorage.getItem("ez_gps_status");
-
-      if (savedGps && gpsStatus === "active") {
-        try {
-          const coords = JSON.parse(savedGps);
-          setUserLocation(coords);
-          setIsGpsActive(true);
-          setCurrentArea("Vị trí hiện tại");
-          return;
-        } catch { }
-      } else if (gpsStatus === "denied") {
+    const syncFromStorage = () => {
+      const state = readGpsState();
+      if (state.status === "off" || state.status === "denied") {
         setIsGpsActive(false);
+        setUserLocation(null);
         setCurrentArea("");
-        return;
+        return state;
       }
+      if (state.status === "active") {
+        setIsGpsActive(true);
+        if (state.coords) {
+          setUserLocation({ lat: state.coords.lat, lng: state.coords.lng });
+          setCurrentArea("Vị trí hiện tại");
+        } else {
+          setCurrentArea("Đà Nẵng");
+        }
+        return state;
+      }
+      return state;
+    };
+
+    const initial = syncFromStorage();
+    if (initial.status === "unset") {
+      void requestGpsLocation(false);
+    } else if (initial.status === "active" && !initial.coords) {
+      void requestGpsLocation(true);
     }
 
-    // Hỏi quyền vị trí từ trình duyệt
-    requestGpsLocation();
+    window.addEventListener(GPS_CHANGE_EVENT, syncFromStorage);
+    return () => window.removeEventListener(GPS_CHANGE_EVENT, syncFromStorage);
   }, []);
 
   // Lời chào theo thời gian thực (Real-time greeting)
@@ -492,19 +501,12 @@ function ExploreContent() {
           <button
             onClick={() => {
               if (isGpsActive) {
-                // Tắt GPS nếu người dùng không muốn dùng
+                setGpsOff();
                 setIsGpsActive(false);
                 setUserLocation(null);
                 setCurrentArea("");
-                try {
-                  sessionStorage.setItem("ez_gps_status", "denied");
-                  sessionStorage.removeItem("ez_gps_coords");
-                  localStorage.setItem("ez_gps_status", "denied");
-                  localStorage.removeItem("ez_gps_coords");
-                } catch { }
               } else {
-                // Yêu cầu bật lại GPS
-                requestGpsLocation(true);
+                void requestGpsLocation(true);
               }
             }}
             title={isGpsActive ? "Bấm để tắt GPS" : "Bấm để bật GPS"}
@@ -824,7 +826,7 @@ function ExploreContent() {
                       try {
                         const result = await releaseSpotApi(activeBooking.backendId, user?.token);
                         if (!result?.success) throw new Error(result?.message || "Không hủy được giữ chỗ.");
-                        cancelBooking();
+                        releaseSpot();
                         addToast("Đã hủy giữ chỗ thành công", "info");
                       } catch (error) {
                         addToast(error instanceof Error ? error.message : "Không hủy được giữ chỗ.", "error");
@@ -880,7 +882,11 @@ function ExploreContent() {
                 <div className="grid grid-cols-2 gap-2 pt-0.5">
                   <button
                     onClick={() => {
-                      const bookedLot = lots.find((l) => l.id === activeBooking?.lotId) || lots[0];
+                      const bookedLot =
+                        lotsList.find((l) => String(l.id) === String(activeBooking?.lotId)) ||
+                        lots.find((l) => l.id === activeBooking?.lotId) ||
+                        lotsList[0] ||
+                        lots[0];
                       const query = encodeURIComponent(`${bookedLot.name}, ${bookedLot.address}`);
                       const url = `https://www.google.com/maps/dir/?api=1&destination=${query}&travelmode=driving`;
                       window.open(url, "_blank");
@@ -1052,31 +1058,43 @@ function ExploreContent() {
                       <span className="truncate">{lot.address || `${lot.district}, Đà Nẵng`}</span>
                     </p>
 
-                    {/* Interactive 8-Slot LED Matrix Replica */}
+                    {/* Sơ đồ 8 ô đầu tiên của bãi (đồng bộ đúng mã ô thật trong CSDL) */}
                     <div className="mt-2.5 p-2 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-[9px] font-bold text-slate-400 mb-1.5 flex items-center justify-between">
-                        <span>SƠ ĐỒ TRỰC QUAN</span>
-                        <span className={isFull ? "text-rose-600" : "text-emerald-600"}>
-                          {isFull ? "HẾT CHỖ" : `${Math.min(availableCount, 8)}/8 TRỐNG`}
-                        </span>
-                      </div>
                       <div className="grid grid-cols-4 gap-1.5">
-                        {["A1", "A2", "A3", "A4", "B1", "B2", "B3", "B4"].map((code, idx) => {
-                          const isOccupied = isFull || idx >= (availableCount % 8 === 0 && availableCount > 0 ? 8 : (availableCount % 8) + 1);
-                          return (
-                            <div
-                              key={code}
-                              className={clsx(
-                                "h-5 rounded-md border text-[9px] font-bold flex items-center justify-center",
-                                isOccupied
-                                  ? "border-rose-400 bg-rose-100 text-rose-700"
-                                  : "border-emerald-500 bg-emerald-100 text-emerald-700"
-                              )}
-                            >
-                              {code}
-                            </div>
-                          );
-                        })}
+                        {(() => {
+                          const fallbackPrefix =
+                            lot.id === "2" || lot.id === "cau-rong" || lot.name.toLowerCase().includes("cầu rồng")
+                              ? "CR"
+                              : lot.id === "3" || lot.id === "san-bay-t1" || lot.name.toLowerCase().includes("sân bay")
+                                ? "SB"
+                                : "A";
+                          const previewList =
+                            lot.previewSlots && lot.previewSlots.length > 0
+                              ? lot.previewSlots.slice(0, 8)
+                              : Array.from({ length: 8 }, (_, idx) => ({
+                                  code: `${fallbackPrefix}-${String(idx + 1).padStart(2, "0")}`,
+                                  status: isFull || idx >= availableCount ? ("occupied" as const) : ("available" as const),
+                                }));
+                          return previewList.map((slot) => {
+                            const isSlotHolding = slot.status === "holding";
+                            const isSlotBusy = slot.status === "occupied" || slot.status === "unavailable";
+                            return (
+                              <div
+                                key={slot.code}
+                                className={clsx(
+                                  "h-5 rounded-md border text-[9px] font-bold flex items-center justify-center",
+                                  isSlotBusy
+                                    ? "border-rose-400 bg-rose-100 text-rose-700"
+                                    : isSlotHolding
+                                      ? "border-amber-400 bg-amber-100 text-amber-700"
+                                      : "border-emerald-500 bg-emerald-100 text-emerald-700"
+                                )}
+                              >
+                                {slot.code}
+                              </div>
+                            );
+                          });
+                        })()}
                       </div>
                     </div>
                   </div>

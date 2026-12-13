@@ -66,6 +66,10 @@ type StoreState = {
   walletBalance: number;
   setWalletBalance: (balance: number) => void;
   updateWalletBalance: (delta: number) => void;
+  completedTripsCount: number | null;
+  setCompletedTripsCount: (count: number | null) => void;
+  activeTicketsCount: number | null;
+  setActiveTicketsCount: (count: number | null) => void;
   vehicles: Vehicle[];
   setVehicles: (vehicles: Vehicle[]) => void;
   activeBooking: Booking | null;
@@ -135,6 +139,10 @@ export const useStore = create<StoreState>()(
       walletBalance: 0,
       setWalletBalance: (balance: number) => set({ walletBalance: balance }),
       updateWalletBalance: (delta: number) => set((s) => ({ walletBalance: Math.max(0, (s.walletBalance || 0) + delta) })),
+      completedTripsCount: null,
+      setCompletedTripsCount: (count: number | null) => set({ completedTripsCount: count }),
+      activeTicketsCount: null,
+      setActiveTicketsCount: (count: number | null) => set({ activeTicketsCount: count }),
       vehicles: [],
       activeBooking: null,
       history: [],
@@ -167,108 +175,106 @@ export const useStore = create<StoreState>()(
           };
         }),
 
-      addSavedPaymentAccount: (account) =>
-        set((state) => {
-          const key = getUserChatKey(state.user);
-          const allMap = state.userPaymentAccounts || {};
-          const currentList = allMap[key] || state.savedPaymentAccounts || [];
+      addSavedPaymentAccount: (account) => {
+        const state = get();
+        const key = getUserChatKey(state.user);
+        const allMap = state.userPaymentAccounts || {};
+        const currentList = allMap[key] || state.savedPaymentAccounts || [];
 
-          // RÀNG BUỘC NGHIỆP VỤ: Không được trùng cặp (ngân hàng + STK) trên toàn hệ thống
-          const cleanBank = (account.bankName || "").trim().toLowerCase();
-          const cleanNumber = account.accountNumber.trim().replace(/\s+/g, "").toLowerCase();
+        // RÀNG BUỘC NGHIỆP VỤ: Không được trùng cặp (ngân hàng + STK) trên toàn hệ thống
+        const cleanBank = (account.bankName || "").trim().toLowerCase();
+        const cleanNumber = account.accountNumber.trim().replace(/\s+/g, "").toLowerCase();
+
+        for (const [userKey, list] of Object.entries(allMap)) {
+          const dup = (list || []).find(
+            (a) =>
+              (a.bankName || "").trim().toLowerCase() === cleanBank &&
+              a.accountNumber.trim().replace(/\s+/g, "").toLowerCase() === cleanNumber
+          );
+          if (dup) {
+            if (userKey !== key) {
+              get().addToast(
+                `Tài khoản ngân hàng ${account.bankName} (STK: ${account.accountNumber}) đã được liên kết với một tài khoản khác trong hệ thống.`,
+                "error"
+              );
+            } else {
+              get().addToast(`Bạn đã liên kết tài khoản ngân hàng này rồi.`, "error");
+            }
+            return;
+          }
+        }
+
+        const isFirst = currentList.length === 0;
+        const newAccount = { ...account, isDefault: account.isDefault ?? isFirst };
+        const list = newAccount.isDefault
+          ? currentList.map((a) => ({ ...a, isDefault: false }))
+          : currentList;
+        const updated = [newAccount, ...list];
+
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem(`ez_payments_${key}`, JSON.stringify(updated));
+          } catch {}
+        }
+
+        set({
+          savedPaymentAccounts: updated,
+          userPaymentAccounts: {
+            ...allMap,
+            [key]: updated,
+          },
+          lastPaymentMethod: newAccount.type === "banking" ? "bank" : (newAccount.type as any),
+        });
+      },
+
+      updateSavedPaymentAccount: (id, updates) => {
+        const state = get();
+        const key = getUserChatKey(state.user);
+        const allMap = state.userPaymentAccounts || {};
+        const currentList = allMap[key] || state.savedPaymentAccounts || [];
+
+        // Kiểm tra trùng nếu sửa bankName hoặc accountNumber
+        if (updates.bankName && updates.accountNumber) {
+          const cleanBank = updates.bankName.trim().toLowerCase();
+          const cleanNumber = updates.accountNumber.trim().replace(/\s+/g, "").toLowerCase();
 
           for (const [userKey, list] of Object.entries(allMap)) {
             const dup = (list || []).find(
               (a) =>
+                a.id !== id &&
                 (a.bankName || "").trim().toLowerCase() === cleanBank &&
                 a.accountNumber.trim().replace(/\s+/g, "").toLowerCase() === cleanNumber
             );
             if (dup) {
               if (userKey !== key) {
-                state.addToast(
-                  `Tài khoản ngân hàng ${account.bankName} (STK: ${account.accountNumber}) đã được liên kết với một tài khoản khác trong hệ thống.`,
+                get().addToast(
+                  `Tài khoản ngân hàng ${updates.bankName} (STK: ${updates.accountNumber}) đã được liên kết với một tài khoản khác trong hệ thống.`,
                   "error"
                 );
-                return state;
               } else {
-                state.addToast(`Bạn đã liên kết tài khoản ngân hàng này rồi.`, "error");
-                return state;
+                get().addToast(`Bạn đã có tài khoản ngân hàng này rồi.`, "error");
               }
+              return;
             }
           }
+        }
 
-          const isFirst = currentList.length === 0;
-          const newAccount = { ...account, isDefault: account.isDefault ?? isFirst };
-          const list = newAccount.isDefault
-            ? currentList.map((a) => ({ ...a, isDefault: false }))
-            : currentList;
-          const updated = [newAccount, ...list];
+        const updated = currentList.map((a) => (a.id === id ? { ...a, ...updates } : a));
 
-          if (typeof window !== "undefined") {
-            try {
-              localStorage.setItem(`ez_payments_${key}`, JSON.stringify(updated));
-            } catch {}
-          }
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem(`ez_payments_${key}`, JSON.stringify(updated));
+          } catch {}
+        }
 
-          return {
-            savedPaymentAccounts: updated,
-            userPaymentAccounts: {
-              ...allMap,
-              [key]: updated,
-            },
-            lastPaymentMethod: newAccount.type === "banking" ? "bank" : (newAccount.type as any),
-          };
-        }),
-
-      updateSavedPaymentAccount: (id, updates) =>
-        set((state) => {
-          const key = getUserChatKey(state.user);
-          const allMap = state.userPaymentAccounts || {};
-          const currentList = allMap[key] || state.savedPaymentAccounts || [];
-
-          // Kiểm tra trùng nếu sửa bankName hoặc accountNumber
-          if (updates.bankName && updates.accountNumber) {
-            const cleanBank = updates.bankName.trim().toLowerCase();
-            const cleanNumber = updates.accountNumber.trim().replace(/\s+/g, "").toLowerCase();
-
-            for (const [userKey, list] of Object.entries(allMap)) {
-              const dup = (list || []).find(
-                (a) =>
-                  a.id !== id &&
-                  (a.bankName || "").trim().toLowerCase() === cleanBank &&
-                  a.accountNumber.trim().replace(/\s+/g, "").toLowerCase() === cleanNumber
-              );
-              if (dup) {
-                if (userKey !== key) {
-                  state.addToast(
-                    `Tài khoản ngân hàng ${updates.bankName} (STK: ${updates.accountNumber}) đã được liên kết với một tài khoản khác trong hệ thống.`,
-                    "error"
-                  );
-                  return state;
-                } else {
-                  state.addToast(`Bạn đã có tài khoản ngân hàng này rồi.`, "error");
-                  return state;
-                }
-              }
-            }
-          }
-
-          const updated = currentList.map((a) => (a.id === id ? { ...a, ...updates } : a));
-
-          if (typeof window !== "undefined") {
-            try {
-              localStorage.setItem(`ez_payments_${key}`, JSON.stringify(updated));
-            } catch {}
-          }
-
-          return {
-            savedPaymentAccounts: updated,
-            userPaymentAccounts: {
-              ...allMap,
-              [key]: updated,
-            },
-          };
-        }),
+        set({
+          savedPaymentAccounts: updated,
+          userPaymentAccounts: {
+            ...allMap,
+            [key]: updated,
+          },
+        });
+      },
 
       deleteSavedPaymentAccount: (id) =>
         set((state) => {
@@ -466,12 +472,18 @@ export const useStore = create<StoreState>()(
 
           return {
             user: newUser,
+            walletBalance: 0,
+            completedTripsCount: null,
+            activeTicketsCount: null,
+            lastPaymentMethod: null,
+            linkedWallet: false,
             userAvatars: updatedAvatars,
             vehicles: userData?.vehicles || [],
             // Chỉ tải đúng lịch sử chat của tài khoản này
             aiMessages: histories[key] || [],
             // Chỉ tải đúng phương thức thanh toán riêng của tài khoản này
             savedPaymentAccounts: userAccounts,
+            appliedVoucherCode: null,
             userPaymentAccounts: {
               ...paymentMap,
               [key]: userAccounts,
@@ -512,6 +524,11 @@ export const useStore = create<StoreState>()(
           const histories = state.chatHistories || {};
           return {
             user: null,
+            walletBalance: 0,
+            completedTripsCount: null,
+            activeTicketsCount: null,
+            lastPaymentMethod: null,
+            linkedWallet: false,
             vehicles: [],
             activeBooking: null,
             history: [],
@@ -538,7 +555,7 @@ export const useStore = create<StoreState>()(
           holdExpiresAt: serverHoldExpiresAt || (Date.now() + 10 * 60 * 1000), // 10 minutes from now
           createdAt: Date.now(),
         };
-        set({ activeBooking: newBooking });
+        set({ activeBooking: newBooking, appliedVoucherCode: null });
       },
 
 
@@ -576,12 +593,13 @@ export const useStore = create<StoreState>()(
         
         set({
           activeBooking: null,
+          appliedVoucherCode: null,
           history: [{ ...activeBooking, status: isRefundable ? "refunded" : "forfeited" }, ...history],
         });
       },
 
       releaseSpot: () => {
-        set({ activeBooking: null });
+        set({ activeBooking: null, appliedVoucherCode: null });
       },
 
       lateIPNRefund: () => {
@@ -589,6 +607,7 @@ export const useStore = create<StoreState>()(
         if (!activeBooking) return;
         set({
           activeBooking: null,
+          appliedVoucherCode: null,
           history: [{ ...activeBooking, status: "cancelled" }, ...history],
         });
       },
@@ -606,6 +625,7 @@ export const useStore = create<StoreState>()(
         if (!activeBooking) return;
         set({
           activeBooking: null,
+          appliedVoucherCode: null,
           history: [{ ...activeBooking, status: "completed", exitedAt: Date.now() }, ...history],
         });
       },
@@ -615,6 +635,7 @@ export const useStore = create<StoreState>()(
         if (!activeBooking) return;
         set({
           activeBooking: null,
+          appliedVoucherCode: null,
           history: [{ ...activeBooking, status: "forfeited" }, ...history],
         });
       },
@@ -632,6 +653,7 @@ export const useStore = create<StoreState>()(
         if (!activeBooking) return;
         set({
           activeBooking: null,
+          appliedVoucherCode: null,
           history: [{ ...activeBooking, status: "completed" }, ...history],
         });
       },
@@ -663,6 +685,7 @@ export const useStore = create<StoreState>()(
           addToast("Hết thời gian giữ chỗ. Đã tự động hủy.", "error");
           set({
             activeBooking: null,
+            appliedVoucherCode: null,
             history: [{ ...activeBooking, status: "cancelled" }, ...history],
           });
         }
@@ -671,6 +694,7 @@ export const useStore = create<StoreState>()(
           addToast("Quá thời gian đến bãi. Tiền cọc đã bị giữ lại.", "error");
           set({
             activeBooking: null,
+            appliedVoucherCode: null,
             history: [{ ...activeBooking, status: "forfeited" }, ...history],
           });
         }
@@ -684,6 +708,7 @@ export const useStore = create<StoreState>()(
           const key = getUserChatKey(state.user);
           const histories = state.chatHistories || {};
           state.aiMessages = histories[key] || [];
+          state.appliedVoucherCode = null;
 
           // Tải đúng danh sách tài khoản thanh toán của user này khi tải lại trang
           const paymentMap = state.userPaymentAccounts || {};
@@ -692,7 +717,7 @@ export const useStore = create<StoreState>()(
       },
       partialize: (state) =>
         Object.fromEntries(
-          Object.entries(state).filter(([k]) => k !== "toasts")
+          Object.entries(state).filter(([k]) => k !== "toasts" && k !== "appliedVoucherCode")
         ) as any,
       migrate: (persistedState: any) => {
         if (persistedState) {

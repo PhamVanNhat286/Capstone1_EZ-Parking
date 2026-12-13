@@ -208,6 +208,9 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       setSyncTime('');
       setAuthMessage('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
       closeModal();
+      void api<AuthResponse>('auth')
+        .then((auth) => setCsrfToken(auth.csrf))
+        .catch(() => {});
     });
     return () => setUnauthorizedHandler(null);
   }, [closeModal]);

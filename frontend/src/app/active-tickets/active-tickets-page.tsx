@@ -2,21 +2,25 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CarFront, ChevronRight, Clock3, CreditCard, MapPin, Plus, QrCode, RefreshCw, Ticket } from "lucide-react";
 import { getActiveReservationApi, getReservationsApi } from "@/lib/api";
 import { useStore } from "@/store";
 
 type ActiveReservation = {
   id: number;
+  parking_lot_id?: number;
   lot_name: string;
   lot_address: string;
   slot_code: string;
+  vehicle_id?: number;
   license_plate: string;
   vehicle_name?: string;
   start_time: string;
   expected_end_time: string;
   status: "holding" | "paid" | "entered";
   hold_expires_at?: string;
+  deposit_amount?: number;
 };
 
 const dateTime = (value: string) => new Date(value).toLocaleString("vi-VN", {
@@ -24,7 +28,9 @@ const dateTime = (value: string) => new Date(value).toLocaleString("vi-VN", {
 });
 
 export default function ActiveTicketsPage() {
+  const router = useRouter();
   const token = useStore((state) => state.user?.token);
+  const holdSpot = useStore((state) => state.holdSpot);
   const [tickets, setTickets] = useState<ActiveReservation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -55,6 +61,9 @@ export default function ActiveTicketsPage() {
         active.push(newest);
       }
       setTickets(active.sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime()));
+      useStore.getState().setActiveTicketsCount(
+        active.filter((t) => t.status === "paid" || t.status === "entered").length
+      );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Không tải được vé. Vui lòng thử lại.");
       setTickets([]);
@@ -95,10 +104,13 @@ export default function ActiveTicketsPage() {
           const isHold = ticket.status === "holding";
           const isEntered = ticket.status === "entered";
           const seconds = Math.max(0, Math.ceil((new Date(ticket.hold_expires_at || 0).getTime() - now) / 1000));
+          const overdueMs = isEntered ? Math.max(0, now - new Date(ticket.expected_end_time).getTime()) : 0;
+          const overdueMinutes = overdueMs > 0 ? Math.ceil(overdueMs / 60_000) : 0;
+          const overdueFee = overdueMinutes > 0 ? Math.ceil(overdueMinutes / 5) * 5000 : 0;
           return (
             <article key={ticket.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <div className={`flex items-center justify-between px-4 py-2.5 text-xs font-bold ${isHold ? "bg-amber-50 text-amber-800" : isEntered ? "bg-emerald-50 text-emerald-800" : "bg-blue-50 text-blue-800"}`}>
-                <span>{isHold ? "Chờ thanh toán cọc" : isEntered ? "Đang đỗ trong bãi" : "Đã đặt cọc · Chờ đến bãi"}</span>
+              <div className={`flex items-center justify-between px-4 py-2.5 text-xs font-bold ${isHold ? "bg-amber-50 text-amber-800" : overdueMinutes > 0 ? "bg-rose-50 text-rose-800" : isEntered ? "bg-emerald-50 text-emerald-800" : "bg-blue-50 text-blue-800"}`}>
+                <span>{isHold ? "Chờ thanh toán cọc" : overdueMinutes > 0 ? `Đang đỗ · Quá giờ ${overdueMinutes} phút` : isEntered ? "Đang đỗ trong bãi" : "Đã đặt cọc · Chờ đến bãi"}</span>
                 <span className="font-mono">EZ-{ticket.id}</span>
               </div>
               <div className="space-y-3 p-4">
@@ -114,12 +126,50 @@ export default function ActiveTicketsPage() {
                   <div className="flex items-start gap-2"><Clock3 size={16} className="shrink-0 text-blue-600" /><div><p className="font-bold text-slate-900">{dateTime(ticket.start_time)}</p><p className="text-slate-500">Đến {dateTime(ticket.expected_end_time)}</p></div></div>
                 </div>
                 {isHold && <p className="text-xs text-amber-700">Còn {String(Math.floor(seconds / 60)).padStart(2, "0")}:{String(seconds % 60).padStart(2, "0")} để thanh toán cọc.</p>}
+                {overdueMinutes > 0 && (
+                  <p className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700">
+                    Quá giờ {overdueMinutes} phút — Phạt tạm tính {overdueFee.toLocaleString("vi-VN")}đ (5.000đ / mỗi 5 phút). Mở vé để quét QR thanh toán ra bãi.
+                  </p>
+                )}
                 <div className="flex gap-2">
-                  <Link href={isHold ? `/payment?id=${ticket.id}` : `/tickets/${ticket.id}`}
-                    className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white">
-                    {isHold ? <CreditCard size={15} /> : <QrCode size={15} />}
-                    {isHold ? "Thanh toán cọc" : "Xem vé và mã QR"}
-                  </Link>
+                  {isHold ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const startMs = new Date(ticket.start_time).getTime();
+                        const endMs = new Date(ticket.expected_end_time).getTime();
+                        const estHours =
+                          Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+                            ? Math.max(1, Math.ceil((endMs - startMs) / 3600_000))
+                            : 2;
+                        const holdExpMs = ticket.hold_expires_at
+                          ? new Date(ticket.hold_expires_at).getTime()
+                          : Date.now() + 10 * 60_000;
+                        holdSpot(
+                          String(ticket.parking_lot_id || "1"),
+                          ticket.slot_code,
+                          String(ticket.vehicle_id || ""),
+                          estHours,
+                          ticket.start_time,
+                          ticket.expected_end_time,
+                          ticket.id,
+                          holdExpMs,
+                          Number(ticket.deposit_amount || 50000)
+                        );
+                        router.push(`/booking/${encodeURIComponent(ticket.slot_code)}`);
+                      }}
+                      className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white cursor-pointer"
+                    >
+                      <CreditCard size={15} />
+                      Thanh toán cọc
+                    </button>
+                  ) : (
+                    <Link href={`/tickets/${ticket.id}`}
+                      className={`flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-white ${overdueMinutes > 0 ? "bg-rose-600" : "bg-blue-600"}`}>
+                      {overdueMinutes > 0 ? <CreditCard size={15} /> : <QrCode size={15} />}
+                      {overdueMinutes > 0 ? "Thanh toán quá giờ (QR)" : "Xem vé và mã QR"}
+                    </Link>
+                  )}
                   <Link href={`/tickets/${ticket.id}`} aria-label={`Xem chi tiết vé EZ-${ticket.id}`}
                     className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-600"><ChevronRight size={18} /></Link>
                 </div>

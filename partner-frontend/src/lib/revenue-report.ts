@@ -91,7 +91,7 @@ function emptyBuckets(period: Period): RevenueBucket[] {
   return rows;
 }
 
-export function buildRevenueReport(payments: readonly Payment[], filter: RevenueFilter) {
+export function buildRevenueReport(payments: readonly Payment[], filter: RevenueFilter, commissionRate = 5) {
   let period: Period;
   try { period = periodFor(filter); } catch (error) {
     return { error: error instanceof Error ? error.message : 'Khoảng thời gian không hợp lệ.', period: null, payments: [] as Payment[], buckets: [] as RevenueBucket[], totals: zero(), fallbackDates: 0 };
@@ -121,7 +121,7 @@ export function buildRevenueReport(payments: readonly Payment[], filter: Revenue
     else {
       // Round the 5% share once per successful receipt to SQL's two decimal places.
       // Summing the same shares keeps day/month/year reports consistent.
-      const adminFee = Math.round(amount * 5 / 100);
+      const adminFee = Math.round(amount * commissionRate / 100);
       row.receipts += amount; totals.receipts += amount;
       row.adminFee += adminFee; totals.adminFee += adminFee;
       row.partnerRevenue += amount - adminFee; totals.partnerRevenue += amount - adminFee;
@@ -140,16 +140,16 @@ export function buildRevenueReport(payments: readonly Payment[], filter: Revenue
  * All-time totals with the same rule as the revenue report: successful deposit/final payments are receipts,
  * Admin keeps 5% of each receipt (rounded per transaction), Partner keeps the rest; refunds are shown separately.
  */
-export function revenueTotals(payments: readonly Payment[]) {
+export function revenueTotals(payments: readonly Payment[], commissionRate = 5) {
   const counted = payments.filter(p => p.status === 'success' && p.payment_type !== 'refund')
     .sort((a, b) => Date.parse(b.paid_at ?? b.created_at) - Date.parse(a.paid_at ?? a.created_at));
   let receipts = 0, adminFee = 0, refunds = 0;
-  for (const p of counted) { const cents = Math.round(p.amount * 100); receipts += cents; adminFee += Math.round(cents * 5 / 100); }
+  for (const p of counted) { const cents = Math.round(p.amount * 100); receipts += cents; adminFee += Math.round(cents * commissionRate / 100); }
   for (const p of payments) if (p.status === 'success' && p.payment_type === 'refund') refunds += Math.round(p.amount * 100);
   return { counted, receipts: receipts / 100, adminFee: adminFee / 100, partnerRevenue: (receipts - adminFee) / 100, refunds: refunds / 100 };
 }
 
-export function revenueSummaryRows(buckets: readonly RevenueBucket[]): unknown[][] {
-  return [['Kỳ', 'Thu thành công (VND)', 'Phí Admin 5% (VND)', 'Partner sau phí Admin (VND)', 'Hoàn tiền thành công (VND)', 'Số giao dịch'],
+export function revenueSummaryRows(buckets: readonly RevenueBucket[], commissionRate = 5): unknown[][] {
+  return [['Kỳ', 'Thu thành công (VND)', `Phí Admin ${commissionRate}% (VND)`, 'Partner sau phí Admin (VND)', 'Hoàn tiền thành công (VND)', 'Số giao dịch'],
     ...buckets.map(b => [b.label, b.receipts, b.adminFee, b.partnerRevenue, b.refunds, b.transactions])];
 }

@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { pool, query } from "../config/db";
@@ -10,7 +11,8 @@ const JWT_SECRET = process.env.JWT_SECRET || "ezspace_jwt_secret_capstone_2026";
 // POST /api/auth/register - Đăng ký tài khoản mới
 export const register = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { full_name, email, phone, password, role = "customer", license_plate, vehicle_type, vehicle_name, vehicles } = req.body;
+    const { full_name, email, phone, password, license_plate, vehicle_type, vehicle_name, vehicles } = req.body;
+    const role = "customer"; // Luôn khóa role khách hàng khi tự đăng ký công khai
 
     if (!full_name || !email || !password) {
       res.status(400).json({
@@ -302,9 +304,17 @@ export const updateProfile = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    const cleanName = full_name !== undefined ? full_name.trim() : null;
-    const cleanEmail = email !== undefined ? email.trim().toLowerCase() : null;
-    const cleanPhone = phone !== undefined ? phone.trim().replace(/\s+/g, "") : null;
+    const cleanName = full_name !== undefined ? String(full_name).trim() || null : null;
+    const cleanEmail = email !== undefined ? String(email).trim().toLowerCase() || null : null;
+    const cleanPhone = phone !== undefined ? String(phone).trim().replace(/\s+/g, "") || null : null;
+    if (full_name !== undefined && !cleanName) {
+      res.status(400).json({ success: false, message: "Họ tên không được để trống" });
+      return;
+    }
+    if (email !== undefined && !cleanEmail) {
+      res.status(400).json({ success: false, message: "Email không được để trống" });
+      return;
+    }
 
     // Nếu có đổi email, kiểm tra trùng lặp với tài khoản khác
     if (cleanEmail) {
@@ -397,10 +407,10 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    if (new_password.length < 6) {
+    if (new_password.length < 8 || !/[a-zA-Z]/.test(new_password) || !/[0-9]/.test(new_password)) {
       res.status(400).json({
         success: false,
-        message: "Mật khẩu mới phải có ít nhất 6 ký tự",
+        message: "Mật khẩu mới phải có ít nhất 8 ký tự, bao gồm cả chữ và số",
       });
       return;
     }
@@ -513,8 +523,8 @@ export const sendOtp = async (req: Request, res: Response): Promise<void> => {
       [cleanEmail, purpose]
     );
 
-    // Sinh mã OTP ngẫu nhiên 6 chữ số
-    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    // Sinh mã OTP ngẫu nhiên 6 chữ số (an toàn mật mã)
+    const otpCode = String(crypto.randomInt(100000, 1000000));
 
     // Lưu OTP mới vào DB với TTL 5 phút
     await query(
@@ -526,8 +536,12 @@ export const sendOtp = async (req: Request, res: Response): Promise<void> => {
     // Gửi email
     await sendOtpEmail(cleanEmail, otpCode, purpose);
 
-    // Dọn rác: xóa các OTP hết hạn hoặc đã dùng (chạy ngầm, không await)
-    query(`DELETE FROM email_otps WHERE expires_at < NOW() OR is_used = TRUE AND created_at < NOW() - INTERVAL '1 day';`).catch(() => {});
+    // Dọn rác: xóa các OTP chưa xác thực đã hết hạn hoặc OTP cũ quá 1 ngày (giữ nguyên OTP đã verify trong cửa sổ 15p)
+    query(
+      `DELETE FROM email_otps
+       WHERE (expires_at < NOW() AND verified_at IS NULL)
+          OR created_at < NOW() - INTERVAL '1 day';`
+    ).catch(() => {});
 
     res.json({
       success: true,
@@ -597,7 +611,7 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
     }
 
     // Đối chiếu mã
-    if (otp_code !== otp.otp_code) {
+    if (String(otp_code).trim() !== String(otp.otp_code)) {
       // Tăng số lần thử sai
       await query(`UPDATE email_otps SET attempts = attempts + 1 WHERE id = $1;`, [otp.id]);
       const remaining = 4 - otp.attempts; // attempts hiện tại chưa +1
@@ -608,8 +622,8 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Mã đúng: đánh dấu đã dùng
-    await query(`UPDATE email_otps SET is_used = TRUE WHERE id = $1;`, [otp.id]);
+    // Mã đúng: đánh dấu đã xác thực thành công (verified_at)
+    await query(`UPDATE email_otps SET is_used = TRUE, verified_at = NOW() WHERE id = $1;`, [otp.id]);
 
     res.json({
       success: true,
@@ -715,38 +729,64 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
-    // Kiểm tra đã có OTP FORGOT_PASSWORD hợp lệ hoặc đã verify trong vòng 15 phút
-    const otpCheck = await query(
-      `SELECT id FROM email_otps 
-       WHERE email = $1 AND purpose = 'FORGOT_PASSWORD' 
-       AND (
-         (is_used = TRUE AND created_at > (NOW() - INTERVAL '15 minutes'))
-         OR ($2::text IS NOT NULL AND otp_code = $2 AND expires_at > NOW())
-       )
-       LIMIT 1;`,
-      [cleanEmail, otp_code || null]
-    );
-
-    if (otpCheck.rows.length === 0) {
+    const cleanOtpCode = otp_code ? String(otp_code).trim() : "";
+    if (!cleanOtpCode) {
       res.status(400).json({
         success: false,
-        message: "Yêu cầu đặt lại mật khẩu không hợp lệ hoặc mã OTP đã hết hạn. Vui lòng gửi lại mã mới.",
+        message: "Thiếu mã OTP xác thực đặt lại mật khẩu.",
       });
       return;
     }
 
-    // Hash mật khẩu mới bằng bcrypt
-    const salt = await bcrypt.genSalt(10);
-    const newHash = await bcrypt.hash(new_password, salt);
+    // Chỉ chấp nhận OTP đã được xác thực hợp lệ (verified_at IS NOT NULL) trong vòng 15 phút và tiêu thụ 1 lần duy nhất
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const otpCheck = await client.query(
+        `SELECT id FROM email_otps
+         WHERE email = $1
+           AND purpose = 'FORGOT_PASSWORD'
+           AND otp_code = $2
+           AND verified_at IS NOT NULL
+           AND verified_at > (NOW() - INTERVAL '15 minutes')
+         ORDER BY verified_at DESC
+         LIMIT 1
+         FOR UPDATE;`,
+        [cleanEmail, cleanOtpCode]
+      );
 
-    // Cập nhật mật khẩu trong database
-    await query("UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2;", [
-      newHash,
-      userRes.rows[0].id,
-    ]);
+      if (otpCheck.rows.length === 0) {
+        await client.query("ROLLBACK");
+        res.status(400).json({
+          success: false,
+          message: "Yêu cầu đặt lại mật khẩu không hợp lệ hoặc mã OTP đã hết hạn. Vui lòng xác thực lại mã mới.",
+        });
+        return;
+      }
 
-    // Đánh dấu toàn bộ OTP FORGOT_PASSWORD cũ đã dùng
-    await query("UPDATE email_otps SET is_used = TRUE WHERE email = $1 AND purpose = 'FORGOT_PASSWORD';", [cleanEmail]);
+      // Hash mật khẩu mới bằng bcrypt
+      const salt = await bcrypt.genSalt(10);
+      const newHash = await bcrypt.hash(new_password, salt);
+
+      // Cập nhật mật khẩu trong database
+      await client.query("UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2;", [
+        newHash,
+        userRes.rows[0].id,
+      ]);
+
+      // Tiêu thụ hoàn toàn mọi OTP FORGOT_PASSWORD của email này để không thể tái sử dụng
+      await client.query(
+        "DELETE FROM email_otps WHERE email = $1 AND purpose = 'FORGOT_PASSWORD';",
+        [cleanEmail]
+      );
+
+      await client.query("COMMIT");
+    } catch (txErr) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
 
     res.json({
       success: true,

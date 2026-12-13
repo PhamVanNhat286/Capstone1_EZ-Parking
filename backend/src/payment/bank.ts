@@ -4,6 +4,7 @@ import { query } from '../config/db';
 import { loadPlatformConfig } from '../config/platform-config';
 import { authenticateToken, type AuthRequest } from '../middlewares/auth.middleware';
 import { confirmDeposit, getHeldReservation, withPaymentTransaction } from './reservation';
+import { calculateCheckoutSummary, finalizeCheckout, type CheckoutSummary } from './checkout';
 
 const router = Router();
 const SEPAY_API = 'https://userapi.sepay.vn/v2';
@@ -56,7 +57,7 @@ router.post('/create-bank', authenticateToken, async (req: AuthRequest, res: Res
   const bookingId = req.body?.bookingId;
   const reservation = await getHeldReservation(bookingId);
   if (!reservation) return res.status(400).json({ success: false, message: 'Đơn giữ chỗ không còn hiệu lực' });
-  if (reservation.userId !== userId && req.user?.role !== 'admin') {
+  if (Number(reservation.userId) !== Number(userId) && req.user?.role !== 'admin') {
     return res.status(403).json({ success: false, message: 'Bạn không có quyền thanh toán cho đơn giữ chỗ này' });
   }
   let account: SepayAccount;
@@ -86,6 +87,214 @@ router.post('/create-bank', authenticateToken, async (req: AuthRequest, res: Res
   } catch (error) {
     console.error('[Bank] Create error:', error);
     return res.status(500).json({ success: false, message: 'Không tạo được yêu cầu chuyển khoản' });
+  }
+});
+
+export type CheckoutBankAttempt = {
+  attempt_id: string;
+  booking_id: string;
+  transfer_code: string;
+  transfer_content: string;
+  amount_vnd: number;
+  bank_bin: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  qr_url: string;
+  expires_at: string;
+  status: string;
+  purpose: 'checkout';
+  checkout_total_vnd: number;
+  overdue_fee_vnd: number;
+  overdue_minutes: number;
+  overdue_blocks: number;
+};
+
+const CHECKOUT_QR_TTL_MS = 5 * 60_000;
+
+export async function getActiveCheckoutBankAttempt(reservationId: number): Promise<CheckoutBankAttempt | null> {
+  const bookingId = `EZ-${reservationId}`;
+  const found = await query(
+    `SELECT attempt_id, booking_id, transfer_code, account_number, bank_bin, bank_name, account_name,
+            amount_vnd, status, expires_at, checkout_total_vnd, overdue_fee_vnd, overdue_minutes, overdue_blocks
+     FROM bank_payment_attempts
+     WHERE booking_id = $1 AND purpose = 'checkout' AND status = 'pending' AND expires_at > NOW() + INTERVAL '20 seconds'
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [bookingId],
+  );
+  if (!found.rowCount) return null;
+  const row = found.rows[0];
+  return {
+    attempt_id: row.attempt_id,
+    booking_id: row.booking_id,
+    transfer_code: row.transfer_code,
+    transfer_content: transferContent(row.bank_bin, row.transfer_code),
+    amount_vnd: Number(row.amount_vnd),
+    bank_bin: row.bank_bin,
+    bank_name: row.bank_name || row.bank_bin,
+    account_number: row.account_number,
+    account_name: row.account_name,
+    qr_url: qrUrl(row.bank_bin, row.account_number, row.account_name, row.transfer_code, Number(row.amount_vnd)),
+    expires_at: new Date(row.expires_at).toISOString(),
+    status: row.status,
+    purpose: 'checkout',
+    checkout_total_vnd: Number(row.checkout_total_vnd || 0),
+    overdue_fee_vnd: Number(row.overdue_fee_vnd || 0),
+    overdue_minutes: Number(row.overdue_minutes || 0),
+    overdue_blocks: Number(row.overdue_blocks || 0),
+  };
+}
+
+export async function createOrReuseCheckoutBankAttempt(summary: CheckoutSummary): Promise<CheckoutBankAttempt> {
+  const existing = await getActiveCheckoutBankAttempt(summary.reservation_id);
+  if (existing && existing.amount_vnd === summary.additional_fee) {
+    return existing;
+  }
+
+  const account = await getSepayAccount();
+  const bin = account.bank_bin;
+  const accountNumber = account.account_number;
+  const accountName = account.account_holder_name;
+  const bankName = account.bank_full_name?.trim() || account.bank_short_name?.trim() || account.bank_bin;
+  const bookingId = `EZ-${summary.reservation_id}`;
+  const attemptId = crypto.randomBytes(12).toString('hex');
+  const transferCode = `EZOUT${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const expiresAtMs = Date.now() + CHECKOUT_QR_TTL_MS;
+
+  // Hết hạn các mã QR ra bãi pending cũ với số tiền khác để tránh thanh toán mã cũ rẻ hơn
+  await query(
+    `UPDATE bank_payment_attempts
+     SET expires_at = LEAST(expires_at, NOW())
+     WHERE booking_id = $1 AND purpose = 'checkout' AND status = 'pending'`,
+    [bookingId],
+  );
+
+  await query(
+    `INSERT INTO bank_payment_attempts (
+       attempt_id, booking_id, transfer_code, account_number, bank_bin, bank_name, account_name,
+       amount_vnd, expires_at, purpose, checkout_total_vnd, overdue_fee_vnd, overdue_minutes, overdue_blocks
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9 / 1000.0), 'checkout', $10, $11, $12, $13)`,
+    [
+      attemptId,
+      bookingId,
+      transferCode,
+      accountNumber,
+      bin,
+      bankName,
+      accountName,
+      summary.additional_fee,
+      expiresAtMs,
+      summary.total_amount,
+      summary.overdue_fee,
+      summary.overdue_minutes,
+      summary.overdue_blocks,
+    ],
+  );
+
+  return {
+    attempt_id: attemptId,
+    booking_id: bookingId,
+    transfer_code: transferCode,
+    transfer_content: transferContent(bin, transferCode),
+    amount_vnd: summary.additional_fee,
+    bank_bin: bin,
+    bank_name: bankName,
+    account_number: accountNumber,
+    account_name: accountName,
+    qr_url: qrUrl(bin, accountNumber, accountName, transferCode, summary.additional_fee),
+    expires_at: new Date(expiresAtMs).toISOString(),
+    status: 'pending',
+    purpose: 'checkout',
+    checkout_total_vnd: summary.total_amount,
+    overdue_fee_vnd: summary.overdue_fee,
+    overdue_minutes: summary.overdue_minutes,
+    overdue_blocks: summary.overdue_blocks,
+  };
+}
+
+router.post('/create-checkout-bank', authenticateToken, async (req: AuthRequest, res: Response) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ success: false, message: 'Vui lòng đăng nhập để thanh toán' });
+  const rawId = String(req.body?.reservationId ?? req.body?.bookingId ?? '').replace(/^[eE][zZ]-/, '');
+  const reservationId = parseInt(rawId, 10);
+  if (!Number.isSafeInteger(reservationId) || reservationId <= 0) {
+    return res.status(400).json({ success: false, message: 'Mã vé không hợp lệ' });
+  }
+
+  const found = await query(
+    `SELECT
+       r.id, r.user_id, r.parking_lot_id, r.slot_id, r.status,
+       r.deposit_amount, r.hourly_rate, r.voucher_code, r.discount_amount, r.start_time, r.expected_end_time,
+       s.code AS slot_code, l.name AS lot_name,
+       v.license_plate, v.vehicle_name, u.full_name AS customer_name,
+       ps.id AS session_id,
+       COALESCE(ps.check_in_at, r.updated_at, NOW() - INTERVAL '1 hour') AS check_in_at
+     FROM reservations r
+     JOIN slots s ON s.id = r.slot_id
+     JOIN parking_lots l ON l.id = r.parking_lot_id
+     LEFT JOIN vehicles v ON v.id = r.vehicle_id
+     JOIN users u ON u.id = r.user_id
+     LEFT JOIN parking_sessions ps ON ps.reservation_id = r.id
+     WHERE r.id = $1`,
+    [reservationId],
+  );
+  if (!found.rowCount) {
+    return res.status(404).json({ success: false, message: 'Không tìm thấy đơn đặt chỗ' });
+  }
+  const row = found.rows[0];
+  let isAllowed = Number(row.user_id) === Number(userId) || req.user?.role === 'admin';
+  if (!isAllowed && req.user?.role === 'manager') {
+    const mgr = await query(
+      'SELECT 1 FROM parking_lot_managers WHERE parking_lot_id = $1 AND manager_id = $2 LIMIT 1',
+      [row.parking_lot_id, userId],
+    );
+    isAllowed = Boolean(mgr.rowCount);
+  }
+  if (!isAllowed) {
+    return res.status(403).json({ success: false, message: 'Bạn không có quyền thanh toán cho vé này' });
+  }
+  if (row.status !== 'entered') {
+    return res.status(400).json({ success: false, message: `Vé hiện không ở trạng thái đang đỗ trong bãi (${row.status}).` });
+  }
+
+  const platformConfig = await loadPlatformConfig();
+  const summary = calculateCheckoutSummary(row, new Date(), platformConfig);
+  if (summary.additional_fee <= 0) {
+    return res.json({
+      success: true,
+      paymentRequired: false,
+      message: 'Tiền cọc đã đủ thanh toán toàn bộ phí đỗ, không cần chuyển thêm.',
+      quote: summary,
+    });
+  }
+
+  try {
+    const attempt = await createOrReuseCheckoutBankAttempt(summary);
+    return res.json({
+      success: true,
+      paymentRequired: true,
+      attemptId: attempt.attempt_id,
+      transferCode: attempt.transfer_code,
+      amount: attempt.amount_vnd,
+      bankBin: attempt.bank_bin,
+      bankName: attempt.bank_name,
+      accountNumber: attempt.account_number,
+      accountName: attempt.account_name,
+      transferContent: attempt.transfer_content,
+      qrUrl: attempt.qr_url,
+      expiresAt: attempt.expires_at,
+      payment: attempt,
+      quote: summary,
+    });
+  } catch (error) {
+    console.warn('[Bank] Create checkout QR failed:', error);
+    return res.status(503).json({
+      success: false,
+      message: 'Chưa kết nối được SePay API để tạo mã QR thanh toán ra bãi. Bạn có thể chọn Ví EZ-Space hoặc kiểm tra cấu hình SePay.',
+      quote: summary,
+    });
   }
 });
 
@@ -141,14 +350,38 @@ async function syncFromSepayApi(attemptId: string) {
     const { arrival_timeout_minutes } = await loadPlatformConfig();
     await withPaymentTransaction(async (client) => {
       const locked = await client.query(
-        'SELECT booking_id, amount_vnd, expires_at, status FROM bank_payment_attempts WHERE attempt_id=$1 FOR UPDATE',
+        `SELECT booking_id, amount_vnd, expires_at, status, purpose, checkout_total_vnd, overdue_fee_vnd, overdue_minutes
+         FROM bank_payment_attempts WHERE attempt_id=$1 FOR UPDATE`,
         [attemptId],
       );
       const current = locked.rows[0];
       if (!current || current.status !== 'pending') return;
-      const status = receivedAt <= new Date(current.expires_at)
-        ? await confirmDeposit(client, Number(String(current.booking_id).slice(3)), 'bank', transactionId, Number(current.amount_vnd), arrival_timeout_minutes)
-        : 'late';
+      const reservationId = Number(String(current.booking_id).replace(/^EZ-/i, ''));
+      let status: 'success' | 'late' = 'late';
+      if (receivedAt <= new Date(current.expires_at)) {
+        if (current.purpose === 'checkout') {
+          const checkoutResult = await finalizeCheckout(client, reservationId, {
+            totalParkingFee: Number(current.checkout_total_vnd || current.amount_vnd),
+            additionalFee: Number(current.amount_vnd),
+            overdueFee: Number(current.overdue_fee_vnd || 0),
+            overdueMinutes: Number(current.overdue_minutes || 0),
+            provider: 'bank',
+            transactionRef: transactionId,
+          });
+          if (checkoutResult === 'success') {
+            status = 'success';
+          } else {
+            status = 'late';
+            await client.query(
+              `INSERT INTO audit_logs (action, entity_type, entity_id, note)
+               VALUES ('DUPLICATE_CHECKOUT_BANK_TRANSFER', 'reservation', $1, $2)`,
+              [reservationId, `Nhận chuyển khoản QR ra bãi trùng/muộn (${Number(current.amount_vnd).toLocaleString('vi-VN')}đ, ref ${transactionId}); cần đối soát hoàn tiền`],
+            );
+          }
+        } else {
+          status = await confirmDeposit(client, reservationId, 'bank', transactionId, Number(current.amount_vnd), arrival_timeout_minutes);
+        }
+      }
       await client.query(
         'UPDATE bank_payment_attempts SET status=$2, sepay_transaction_id=$3, confirmed_at=$4 WHERE attempt_id=$1',
         [attemptId, status, transactionId, receivedAt.toISOString()],
@@ -192,7 +425,8 @@ router.get('/bank-status/:attemptId', async (req: Request, res: Response) => {
     try { await syncFromSepayApi(attemptId); }
     catch (error) { console.warn('[Bank] SePay API check failed:', error); }
     const found = await query(
-      `SELECT booking_id, amount_vnd, transfer_code, account_number, bank_bin, bank_name, account_name, status, sepay_transaction_id, expires_at
+      `SELECT attempt_id, booking_id, amount_vnd, transfer_code, account_number, bank_bin, bank_name, account_name,
+              status, sepay_transaction_id, expires_at, purpose, checkout_total_vnd, overdue_fee_vnd, overdue_minutes, overdue_blocks
        FROM bank_payment_attempts WHERE attempt_id=$1`, [attemptId],
     );
     if (!found.rowCount) return res.status(404).json({ success: false });

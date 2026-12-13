@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
+  ArrowRight,
   Building2,
   CreditCard,
+  Copy,
   Wallet,
   CheckCircle2,
   Plus,
@@ -33,11 +35,12 @@ export default function WithdrawPage() {
     setWalletBalance,
     savedPaymentAccounts,
     setSavedPaymentAccounts,
+    addToast,
   } = useStore();
 
   // Chỉ lấy các tài khoản ngân hàng (banking)
   const bankAccounts = savedPaymentAccounts.filter(
-    (acc) => acc.type === "banking" || (acc.bankName && acc.accountNumber)
+    (acc) => acc.type === "banking" && Boolean(acc.bankName && acc.accountNumber)
   );
 
   // Tài khoản được chọn: Mặc định chọn tài khoản default hoặc tài khoản đầu tiên
@@ -47,7 +50,11 @@ export default function WithdrawPage() {
   );
 
   useEffect(() => {
-    if (!selectedAccountId && bankAccounts.length > 0) {
+    if (bankAccounts.length === 0) {
+      if (selectedAccountId) setSelectedAccountId("");
+      return;
+    }
+    if (!selectedAccountId || !bankAccounts.some((a) => a.id === selectedAccountId)) {
       const def = bankAccounts.find((a) => a.isDefault) || bankAccounts[0];
       if (def) setSelectedAccountId(def.id);
     }
@@ -92,7 +99,20 @@ export default function WithdrawPage() {
     accountNumber: string;
     accountName: string;
     txId?: number | string;
+    completedAt: string;
   } | null>(null);
+  const [copied, setCopied] = useState("");
+
+  const copyText = async (text: string, field: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(field);
+      addToast("Đã sao chép vào bộ nhớ tạm", "success");
+      setTimeout(() => setCopied(""), 2000);
+    } catch {
+      addToast("Không thể sao chép", "error");
+    }
+  };
 
   const withdrawAmount = Number(amountStr) || 0;
   const selectedAccount = bankAccounts.find((a) => a.id === selectedAccountId);
@@ -144,6 +164,13 @@ export default function WithdrawPage() {
           accountNumber: selectedAccount.accountNumber,
           accountName: selectedAccount.accountName,
           txId: res.data.transaction.id,
+          completedAt: new Date().toLocaleString("vi-VN", {
+            hour: "2-digit",
+            minute: "2-digit",
+            day: "2-digit",
+            month: "2-digit",
+            year: "numeric",
+          }),
         });
         request.current = null;
       } else {
@@ -157,83 +184,126 @@ export default function WithdrawPage() {
     }
   };
 
-  // Màn hình kết quả rút tiền
+  // Màn hình kết quả rút tiền (đồng bộ với màn hình kết quả thanh toán)
   if (successData) {
+    const txCode = successData.txId ? `#${successData.txId}` : "—";
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between max-w-[480px] mx-auto text-slate-800">
-        <header className="p-4 bg-white border-b border-slate-100 flex items-center justify-between">
-          <button
-            onClick={() => router.push("/profile")}
-            className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600 hover:bg-slate-200 transition"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <h1 className="text-sm font-bold text-slate-800">Kết quả giao dịch</h1>
-          <div className="w-9" />
-        </header>
-
-        <div className="p-6 flex-1 flex flex-col items-center justify-center text-center animate-in fade-in zoom-in-95 duration-300">
-          <div className="w-16 h-16 rounded-3xl bg-emerald-100 text-emerald-600 flex items-center justify-center mb-4 shadow-lg shadow-emerald-500/20">
-            <CheckCircle2 className="w-9 h-9" />
-          </div>
-
-          <span className="text-xs font-bold text-emerald-600 uppercase tracking-wider bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200 mb-2">
-            Rút tiền thành công
-          </span>
-          <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-            {successData.amount.toLocaleString("vi-VN")}đ
-          </h2>
-          <p className="text-xs text-slate-500 mt-1 max-w-[280px]">
-            Số dư ví đã được cập nhật. Giao dịch được lưu trong lịch sử ví.
-          </p>
-
-          {/* Chi tiết tài khoản nhận */}
-          <div className="w-full bg-white rounded-3xl p-4.5 border border-slate-100 shadow-soft mt-6 text-left space-y-3 text-xs">
-            <div className="flex justify-between items-center text-slate-500">
-              <span>Mã giao dịch:</span>
-              <span className="font-mono font-bold text-slate-800">#{successData.txId}</span>
+      <div className="min-h-full flex flex-col bg-[#f1f5f9] text-slate-900 pb-6">
+        <main className="p-4 space-y-4 max-w-[480px] mx-auto w-full flex-1 animate-in fade-in zoom-in-95 duration-300">
+          {/* Banner trạng thái */}
+          <section className="rounded-3xl p-6 text-center shadow-sm border bg-gradient-to-b from-emerald-100/70 via-emerald-50/50 to-white border-emerald-200/80">
+            <div className="mx-auto w-20 h-20 rounded-full bg-white shadow-md grid place-items-center mb-3">
+              <CheckCircle2 className="text-emerald-500" size={50} strokeWidth={2} />
             </div>
-            <div className="flex justify-between items-center text-slate-500">
-              <span>Ngân hàng nhận:</span>
-              <span className="font-bold text-slate-900">{successData.bankName}</span>
+
+            <h2 className="text-xl font-black text-emerald-700">
+              Rút tiền thành công!
+            </h2>
+
+            <p className="text-xs text-slate-600 mt-1.5 max-w-xs mx-auto leading-relaxed">
+              Số dư Ví EZ-Space đã được cập nhật. Giao dịch đã được lưu trong lịch sử ví của bạn.
+            </p>
+
+            <div className="mt-4 pt-3 border-t border-emerald-200/60">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                Số tiền đã rút
+              </span>
+              <p className="text-2xl font-black text-slate-900 mt-0.5">
+                {successData.amount.toLocaleString("vi-VN")} đ
+              </p>
             </div>
-            <div className="flex justify-between items-center text-slate-500">
-              <span>Số tài khoản:</span>
-              <span className="font-bold text-slate-900 tracking-wider">
-                {successData.accountNumber}
+          </section>
+
+          {/* Thẻ chi tiết giao dịch */}
+          <section className="bg-white rounded-3xl border border-slate-100 shadow-sm p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <span className="font-extrabold text-sm text-slate-800">Thông tin giao dịch</span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                ĐÃ XÁC NHẬN
               </span>
             </div>
-            <div className="flex justify-between items-center text-slate-500">
-              <span>Chủ tài khoản:</span>
-              <span className="font-bold text-slate-900">{successData.accountName}</span>
-            </div>
-            <div className="flex justify-between items-center text-slate-500">
-              <span>Thời gian thực hiện:</span>
-              <span className="font-medium text-slate-700">
-                {new Date().toLocaleString("vi-VN", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  day: "2-digit",
-                  month: "2-digit",
-                  year: "numeric",
-                })}
-              </span>
-            </div>
-            <div className="pt-2 border-t border-dashed border-slate-200 flex justify-between items-center font-bold">
-              <span className="text-slate-700">Phí giao dịch:</span>
-              <span className="text-emerald-600">Miễn phí (0đ)</span>
-            </div>
-          </div>
-        </div>
 
-        <div className="p-4 bg-white border-t border-slate-100 space-y-2">
-          <button
-            onClick={() => router.push("/profile")}
-            className="w-full py-3.5 bg-primary text-white rounded-2xl font-bold text-sm shadow-md hover:bg-primary-dark active:scale-[0.98] transition cursor-pointer"
-          >
-            Về trang cá nhân
-          </button>
-        </div>
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Mã giao dịch</span>
+              <div className="flex items-center gap-1">
+                <strong className="font-mono text-slate-800">{txCode}</strong>
+                {successData.txId && (
+                  <button
+                    type="button"
+                    onClick={() => copyText(txCode, "txId")}
+                    className="text-slate-400 hover:text-blue-600 p-0.5 cursor-pointer"
+                    title="Sao chép mã giao dịch"
+                  >
+                    {copied === "txId" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Phương thức</span>
+              <div className="flex items-center gap-1.5">
+                <Wallet size={14} className="text-blue-600" />
+                <strong className="text-slate-800">Ví EZ-Space → Ngân hàng</strong>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Ngân hàng nhận</span>
+              <strong className="text-slate-800 text-right">{successData.bankName}</strong>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Số tài khoản</span>
+              <div className="flex items-center gap-1">
+                <strong className="font-mono text-slate-800 tracking-wider">{successData.accountNumber}</strong>
+                <button
+                  type="button"
+                  onClick={() => copyText(successData.accountNumber, "accountNumber")}
+                  className="text-slate-400 hover:text-blue-600 p-0.5 cursor-pointer"
+                  title="Sao chép số tài khoản"
+                >
+                  {copied === "accountNumber" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Chủ tài khoản</span>
+              <strong className="text-slate-800 uppercase">{successData.accountName}</strong>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Thời gian</span>
+              <strong className="text-slate-800">{successData.completedAt}</strong>
+            </div>
+
+            <div className="pt-2 border-t border-dashed border-slate-200 flex items-center justify-between">
+              <span className="text-slate-500">Phí giao dịch</span>
+              <strong className="text-emerald-600 font-extrabold">Miễn phí (0 đ)</strong>
+            </div>
+          </section>
+
+          {/* Các nút điều hướng */}
+          <div className="pt-2 space-y-2.5">
+            <button
+              type="button"
+              onClick={() => router.replace("/wallet")}
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl py-4 font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 active:scale-95 transition cursor-pointer"
+            >
+              <Wallet size={20} />
+              <span>Xem lịch sử ví</span>
+              <ArrowRight size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => router.replace("/profile")}
+              className="w-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-2xl py-3.5 font-bold text-xs shadow-sm active:scale-95 transition cursor-pointer"
+            >
+              Về trang cá nhân
+            </button>
+          </div>
+        </main>
       </div>
     );
   }

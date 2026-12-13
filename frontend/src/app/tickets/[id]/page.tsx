@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Building2,
@@ -15,12 +16,28 @@ import {
   MapPin,
   Navigation,
   QrCode,
+  RefreshCw,
   Share2,
   Ticket,
+  Wallet,
   X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { getLotByIdApi, getReservationByIdApi, getRelocationOptionsApi, cancelReservationApi, requestOccupiedSlotRefundApi, switchReservationSlotApi, type RelocationOption } from "@/lib/api";
+import {
+  getLotByIdApi,
+  getReservationByIdApi,
+  getRelocationOptionsApi,
+  cancelReservationApi,
+  requestOccupiedSlotRefundApi,
+  switchReservationSlotApi,
+  getCheckoutQuoteApi,
+  createCheckoutBankQrApi,
+  getBankPaymentStatusApi,
+  payCheckoutWalletApi,
+  type RelocationOption,
+  type CheckoutPaymentInfo,
+  type CheckoutSummaryData,
+} from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
 import { calculateDetailedFee } from "@/lib/pricing";
 import { useStore } from "@/store";
@@ -129,6 +146,7 @@ export default function TicketPage() {
   const history = useStore((s) => s.history);
   const vehicles = useStore((s) => s.vehicles);
   const markExpired = useStore((s) => s.markExpired);
+  const markCompleted = useStore((s) => s.markCompleted);
   const cancelBooking = useStore((s) => s.cancelBooking);
   const setWalletBalance = useStore((s) => s.setWalletBalance);
   const addToast = useStore((s) => s.addToast);
@@ -138,6 +156,10 @@ export default function TicketPage() {
   const [isLoadingDb, setIsLoadingDb] = useState(false);
   const [relocation, setRelocation] = useState<{ originalSlot: string; options: RelocationOption[] } | null>(null);
   const [moving, setMoving] = useState(false);
+  const [checkoutQuote, setCheckoutQuote] = useState<CheckoutSummaryData | null>(null);
+  const [checkoutPayment, setCheckoutPayment] = useState<CheckoutPaymentInfo | null>(null);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [checkoutError, setCheckoutError] = useState("");
 
   // Fetch real reservation detail & QR from PostgreSQL Database
   const fetchDbReservation = async () => {
@@ -245,6 +267,117 @@ export default function TicketPage() {
     return () => { cancelled = true; window.clearInterval(timerId); };
   }, [reservationKey, bookingStatus, bookingStart, arrivalExpiry, user?.token]);
 
+  useEffect(() => {
+    if (bookingStatus !== "entered" || !reservationKey || !user?.token) {
+      setCheckoutQuote(null);
+      return;
+    }
+    let cancelled = false;
+    const loadQuote = async () => {
+      const res = await getCheckoutQuoteApi(reservationKey, user.token);
+      if (cancelled || !res.success || !res.data) return;
+      setCheckoutQuote(res.data);
+      const serverPayment = res.data.active_payment;
+      if (serverPayment) {
+        setCheckoutPayment((prev) => {
+          if (!prev || prev.status !== "pending" || prev.attempt_id !== serverPayment.attempt_id) {
+            return serverPayment;
+          }
+          return prev;
+        });
+      }
+    };
+    void loadQuote();
+    const timerId = window.setInterval(() => void loadQuote(), 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timerId);
+    };
+  }, [reservationKey, bookingStatus, user?.token]);
+
+  const activeCheckoutAttemptId = checkoutPayment?.status === "pending" ? checkoutPayment.attempt_id : "";
+  useEffect(() => {
+    if (!activeCheckoutAttemptId) return;
+    let stopped = false;
+    const poll = async () => {
+      const res = await getBankPaymentStatusApi(activeCheckoutAttemptId);
+      if (stopped || !res.success || !res.payment) return;
+      const mergedPayment: CheckoutPaymentInfo = {
+        ...res.payment,
+        attempt_id: res.payment.attempt_id || activeCheckoutAttemptId,
+      };
+      setCheckoutPayment(mergedPayment);
+      if (mergedPayment.status === "success") {
+        stopped = true;
+        if (activeBooking && (activeBooking.id === `EZ-${dbBooking?.id}` || String(activeBooking.backendId) === String(dbBooking?.id))) {
+          markCompleted();
+        }
+        addToast("Thanh toán QR ra bãi thành công! Cổng đã mở.", "success");
+        await fetchDbReservation();
+      }
+    };
+    void poll();
+    const timerId = window.setInterval(() => {
+      if (!stopped) void poll();
+    }, 3000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timerId);
+    };
+  }, [activeCheckoutAttemptId]);
+
+  const handleCreateCheckoutQr = async () => {
+    if (!reservationKey || !user?.token || checkoutLoading) return;
+    setCheckoutLoading(true);
+    setCheckoutError("");
+    try {
+      const res = await createCheckoutBankQrApi(reservationKey, user.token);
+      if (!res?.success) {
+        setCheckoutError(res?.message || "Không tạo được mã QR thanh toán ra bãi.");
+        if (res?.quote) setCheckoutQuote(res.quote);
+        return;
+      }
+      if (res.quote) setCheckoutQuote(res.quote);
+      if (res.paymentRequired === false) {
+        addToast(res.message || "Tiền cọc đã đủ, không cần thanh toán thêm.", "info");
+        return;
+      }
+      if (res.payment) {
+        setCheckoutPayment(res.payment);
+      }
+    } catch {
+      setCheckoutError("Không kết nối được máy chủ để tạo mã QR.");
+    } finally {
+      setCheckoutLoading(false);
+    }
+  };
+
+  const handlePayCheckoutWallet = async () => {
+    if (!reservationKey || !user?.token || checkoutLoading) return;
+    setCheckoutLoading(true);
+    setCheckoutError("");
+    try {
+      const res = await payCheckoutWalletApi(reservationKey, user.token);
+      if (!res?.success) {
+        setCheckoutError(res?.message || "Không thanh toán được bằng Ví EZ-Space.");
+        return;
+      }
+      if (res.data?.wallet_balance !== undefined) {
+        setWalletBalance(Number(res.data.wallet_balance));
+      }
+      if (activeBooking && (activeBooking.id === `EZ-${dbBooking?.id}` || String(activeBooking.backendId) === String(dbBooking?.id))) {
+        markCompleted();
+      }
+      setCheckoutPayment(null);
+      addToast(res.message || "Thanh toán ra bãi thành công!", "success");
+      await fetchDbReservation();
+    } catch {
+      setCheckoutError("Không kết nối được máy chủ thanh toán.");
+    } finally {
+      setCheckoutLoading(false);
+    }
+  };
+
   const moveToSlot = async (slot: RelocationOption) => {
     if (!reservationKey || moving) return;
     setMoving(true);
@@ -303,7 +436,8 @@ export default function TicketPage() {
     let cancelled = false;
     void getLotByIdApi(booking.lotId).then((data) => {
       if (cancelled || !data) return;
-      const price = Number(data.pricing_rules?.[0]?.hourly_rate || data.price || base.price);
+      const lockedRate = dbBooking ? Number(dbBooking.hourly_rate) : 0;
+      const price = lockedRate > 0 ? lockedRate : Number(data.pricing_rules?.[0]?.hourly_rate || data.price || base.price);
       setLot({
         name: data.name || base.name,
         address: data.address || base.address,
@@ -315,19 +449,22 @@ export default function TicketPage() {
     return () => {
       cancelled = true;
     };
-  }, [booking?.lotId]);
+  }, [booking?.lotId, dbBooking?.hourly_rate]);
 
   useEffect(() => {
+    const matchesActive =
+      activeBooking &&
+      (activeBooking.id === id || String(activeBooking.backendId) === String(id).replace(/^EZ-/i, ""));
     if (
       ready &&
-      activeBooking?.id === id &&
+      matchesActive &&
       activeBooking.status === "paid" &&
       activeBooking.arrivalExpiresAt &&
       activeBooking.arrivalExpiresAt <= now
     ) {
       markExpired();
     }
-  }, [ready, activeBooking?.id, activeBooking?.status, activeBooking?.arrivalExpiresAt, id, now, markExpired]);
+  }, [ready, activeBooking, id, now, markExpired]);
 
   if (!ready) {
     return <div className="min-h-full bg-slate-50 grid place-items-center">Đang tải vé...</div>;
@@ -397,11 +534,27 @@ export default function TicketPage() {
   );
   const isCompletedWithActualTotal =
     booking.status === "completed" && Number(dbBooking?.total_amount) > 0;
+  const penaltyBlockMinutes = checkoutQuote?.penalty_block_minutes || 5;
+  const penaltyPerBlock = checkoutQuote?.penalty_per_block || 5000;
+  const liveOverdueMs =
+    booking.status === "entered" && endDateObj ? Math.max(0, now - endDateObj.getTime()) : 0;
+  const liveOverdueMinutes =
+    booking.status === "entered"
+      ? Math.max(checkoutQuote?.overdue_minutes || 0, liveOverdueMs > 0 ? Math.ceil(liveOverdueMs / 60_000) : 0)
+      : 0;
+  const liveOverdueBlocks = liveOverdueMinutes > 0 ? Math.ceil(liveOverdueMinutes / penaltyBlockMinutes) : 0;
+  const liveOverdueFee = liveOverdueBlocks * penaltyPerBlock;
+  const bookedFeeBase = checkoutQuote?.booked_fee ?? estimatedFeeDetails.totalFee;
   const total = isCompletedWithActualTotal
     ? Number(dbBooking.total_amount)
-    : estimatedFeeDetails.totalFee;
+    : bookedFeeBase + liveOverdueFee;
   const remainingFee = Math.max(0, total - depositAmount);
   const estimatedRefund = Math.max(0, depositAmount - total);
+  const checkoutQrExpiresMs = checkoutPayment?.expires_at ? new Date(checkoutPayment.expires_at).getTime() : 0;
+  const checkoutQrSec = Number.isFinite(checkoutQrExpiresMs) ? Math.max(0, Math.ceil((checkoutQrExpiresMs - now) / 1000)) : 0;
+  const checkoutQrExpired = Boolean(
+    checkoutPayment && (checkoutPayment.status === "expired" || (checkoutPayment.status === "pending" && checkoutQrSec === 0))
+  );
 
   const handleCancelBooking = async () => {
     try {
@@ -684,10 +837,24 @@ export default function TicketPage() {
                 <span className="text-slate-500">
                   {isCompletedWithActualTotal
                     ? "Tổng phí đỗ thực tế"
-                    : `Tổng phí dự kiến (${billableHours} giờ)`}
+                    : `Phí đỗ đã đặt (${billableHours} giờ)`}
                 </span>
-                <b className="text-slate-800">{money(total)}</b>
+                <b className="text-slate-800">{money(isCompletedWithActualTotal ? total : bookedFeeBase)}</b>
               </div>
+              {!isCompletedWithActualTotal && liveOverdueFee > 0 && (
+                <div className="flex justify-between text-rose-700 font-bold">
+                  <span>
+                    Phạt quá giờ ({liveOverdueMinutes}p · {liveOverdueBlocks} mốc {penaltyBlockMinutes}p × {money(penaltyPerBlock)})
+                  </span>
+                  <b>+{money(liveOverdueFee)}</b>
+                </div>
+              )}
+              {!isCompletedWithActualTotal && liveOverdueFee > 0 && (
+                <div className="flex justify-between border-t border-slate-100 pt-1.5 font-extrabold text-slate-900">
+                  <span>Tổng tạm tính hiện tại</span>
+                  <b>{money(total)}</b>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="text-slate-500">Cọc đã thanh toán</span>
                 <b className="text-emerald-700">
@@ -698,9 +865,9 @@ export default function TicketPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">
-                  {isCompletedWithActualTotal ? "Phí thanh toán thêm" : "Phí còn lại ước tính"}
+                  {isCompletedWithActualTotal ? "Phí thanh toán thêm" : "Phí cần thanh toán thêm"}
                 </span>
-                <b>{money(remainingFee)}</b>
+                <b className={remainingFee > 0 && booking.status === "entered" ? "text-rose-700 text-sm" : ""}>{money(remainingFee)}</b>
               </div>
               {!isCompletedWithActualTotal &&
                 estimatedRefund > 0 &&
@@ -714,6 +881,123 @@ export default function TicketPage() {
             </div>
           </div>
         </section>
+
+        {/* Cảnh báo quá giờ & Thanh toán QR khi ra bãi */}
+        {booking.status === "entered" && (liveOverdueMinutes > 0 || remainingFee > 0 || checkoutPayment) && (
+          <section className="rounded-3xl border-2 border-rose-200 bg-white p-4 space-y-3 shadow-sm">
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 grid place-items-center shrink-0">
+                <AlertTriangle size={19} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <h3 className="text-sm font-extrabold text-rose-800">
+                  {liveOverdueMinutes > 0
+                    ? `Đang đỗ quá giờ ${liveOverdueMinutes} phút`
+                    : "Cần thanh toán phần chênh lệch trước khi ra bãi"}
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  {liveOverdueMinutes > 0
+                    ? `Phạt ${money(penaltyPerBlock)} / mỗi ${penaltyBlockMinutes} phút (${liveOverdueBlocks} mốc = ${money(liveOverdueFee)}).`
+                    : "Tổng phí đỗ vượt tiền cọc đã thanh toán."}
+                  {remainingFee > 0 ? ` Số tiền cần thanh toán thêm: ${money(remainingFee)}.` : " Tiền cọc hiện vẫn đủ khấu trừ."}
+                </p>
+              </div>
+            </div>
+
+            {remainingFee > 0 && (
+              <div className="space-y-3">
+                {checkoutPayment ? (
+                  <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span className="text-blue-700 flex items-center gap-1.5">
+                        <QrCode size={15} /> Mã QR thanh toán ra bãi
+                      </span>
+                      {!checkoutQrExpired && (
+                        <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 tabular-nums">
+                          {timer(checkoutQrSec)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-col items-center">
+                      <img
+                        src={checkoutPayment.qr_url}
+                        alt="Mã QR VietQR thanh toán quá giờ"
+                        className={`w-56 max-w-full rounded-xl border border-slate-200 bg-white p-2 ${checkoutQrExpired ? "opacity-40 grayscale" : ""}`}
+                      />
+                      <p className="text-[11px] text-slate-600 text-center mt-2">
+                        {checkoutQrExpired
+                          ? "Mã QR đã hết hạn 5 phút. Nhấn tạo lại để lấy số tiền mới nhất."
+                          : "Quét mã bằng app ngân hàng — hệ thống tự động đối soát SePay và mở cổng ra."}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-white border border-slate-200 p-2.5 text-xs space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Số tiền</span>
+                        <strong className="text-rose-700">{money(checkoutPayment.amount_vnd)}</strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Ngân hàng</span>
+                        <strong>{checkoutPayment.bank_name}</strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Số tài khoản</span>
+                        <strong className="font-mono">{checkoutPayment.account_number}</strong>
+                      </div>
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="text-slate-500">Nội dung CK</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(checkoutPayment.transfer_content);
+                              addToast("Đã sao chép nội dung chuyển khoản", "success");
+                            } catch {
+                              addToast("Không sao chép được", "error");
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 font-mono font-extrabold text-blue-700"
+                        >
+                          {checkoutPayment.transfer_content} <Copy size={13} />
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={checkoutLoading}
+                      onClick={() => void handleCreateCheckoutQr()}
+                      className="w-full rounded-xl border border-slate-300 bg-white py-2 text-xs font-bold text-slate-700 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <RefreshCw size={14} /> Tạo lại mã QR mới
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={checkoutLoading}
+                    onClick={() => void handleCreateCheckoutQr()}
+                    className="w-full rounded-2xl bg-blue-600 hover:bg-blue-700 text-white py-3 text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <QrCode size={16} />
+                    {checkoutLoading ? "Đang tạo mã QR..." : `Lấy mã QR thanh toán (${money(remainingFee)})`}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={checkoutLoading}
+                  onClick={() => void handlePayCheckoutWallet()}
+                  className="w-full rounded-2xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 py-2.5 text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <Wallet size={15} /> Thanh toán nhanh bằng Ví EZ-Space ({money(remainingFee)})
+                </button>
+
+                {checkoutError && (
+                  <p className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">{checkoutError}</p>
+                )}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Accordion đến trễ */}
         <button
@@ -777,29 +1061,38 @@ export default function TicketPage() {
         )}
       </div>
 
-      {/* Fullscreen QR Modal */}
+      {/* Fullscreen QR Modal — gọn đúng khung màn hình điện thoại (max-w-[430px]) */}
       {fullscreen && (
-        <div className="fixed inset-0 z-50 bg-white flex flex-col items-center justify-center p-5">
-          <button
-            aria-label="Đóng"
-            onClick={() => setFullscreen(false)}
-            className="absolute top-6 right-6 p-2 bg-slate-100 rounded-full"
+        <div
+          onClick={() => setFullscreen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-[430px] h-[100dvh] bg-white shadow-2xl flex flex-col items-center justify-center px-6 py-8 text-center"
           >
-            <X />
-          </button>
-          <p className="font-extrabold text-lg mb-1">Đưa mã vào ô quét</p>
-          <p className="text-sm text-slate-500 mb-8">
-            {lot.name} • Ô {booking.spotId}
-          </p>
-          <div className="border-4 border-blue-600 rounded-3xl p-5">
-            <QRCodeSVG
-              value={qrPayload}
-              size={Math.min(290, typeof window !== "undefined" ? window.innerWidth - 100 : 270)}
-              marginSize={1}
-            />
+            <button
+              type="button"
+              aria-label="Đóng"
+              onClick={() => setFullscreen(false)}
+              className="absolute top-5 right-5 w-10 h-10 bg-slate-100 hover:bg-slate-200 active:scale-95 transition rounded-full grid place-items-center text-slate-700"
+            >
+              <X size={20} />
+            </button>
+            <p className="font-extrabold text-lg mb-1 text-slate-900">Đưa mã vào ô quét</p>
+            <p className="text-sm text-slate-500 mb-6">
+              {lot.name} • Ô {booking.spotId}
+            </p>
+            <div className="border-4 border-blue-600 rounded-3xl p-4 bg-white shadow-sm">
+              <QRCodeSVG
+                value={qrPayload}
+                size={250}
+                marginSize={1}
+              />
+            </div>
+            <p className="mt-6 text-lg font-mono font-black tracking-wider text-slate-900">{booking.id}</p>
+            <p className="text-xs text-slate-500 mt-1.5">QR mô phỏng • {vehicle?.plate}</p>
           </div>
-          <p className="mt-7 font-mono font-black">{booking.id}</p>
-          <p className="text-xs text-slate-500 mt-2">QR mô phỏng • {vehicle?.plate}</p>
         </div>
       )}
 
@@ -809,8 +1102,8 @@ export default function TicketPage() {
             <li>Thanh toán cọc <strong>50.000đ</strong> trong thời gian giữ chỗ 10 phút để xác nhận vé.</li>
             <li>Có thể quét mã vào bãi từ <strong>20 phút trước giờ vào đã đặt</strong> nếu ô đã trống. Hạn check-in là <strong>20 phút sau giờ vào</strong>, theo thời hạn hiển thị trên vé.</li>
             <li>Quá hạn mà chưa check-in, lượt đặt bị hủy và mất cọc.</li>
-            <li>Phí đỗ tính theo toàn bộ thời gian đã đặt, kể cả khi ra sớm. Ra trễ sẽ tính thêm phí theo thời gian quá giờ.</li>
-            <li>Tiền cọc được trừ vào phí đỗ khi thanh toán lúc ra bãi.</li>
+            <li>Phí đỗ tính theo toàn bộ thời gian đã đặt, kể cả khi ra sớm. Nếu ra trễ hơn giờ hẹn, hệ thống tính phạt <strong>5.000đ cho mỗi 5 phút quá giờ</strong>.</li>
+            <li>Tiền cọc được trừ vào tổng phí đỗ & phí phạt. Nếu phát sinh thêm tiền, hệ thống sẽ hiện <strong>mã QR thanh toán</strong> (hoặc trừ Ví EZ-Space) trước khi mở barie ra bãi.</li>
           </ul>
         </Popup>
       )}

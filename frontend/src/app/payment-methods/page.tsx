@@ -295,7 +295,16 @@ export default function PaymentMethodsPage() {
     if (!deleteTarget) return;
 
     if (user?.token) {
-      await deleteBankAccountApi(user.token, deleteTarget.id);
+      try {
+        const res = await deleteBankAccountApi(user.token, deleteTarget.id);
+        if (!res?.success) {
+          addToast(res?.message || "Không thể xoá phương thức thanh toán", "error");
+          return;
+        }
+      } catch {
+        addToast("Không kết nối được máy chủ. Chưa xoá được tài khoản.", "error");
+        return;
+      }
     }
     deleteSavedPaymentAccount(deleteTarget.id);
     addToast("Đã xoá phương thức thanh toán", "info");
@@ -434,7 +443,16 @@ export default function PaymentMethodsPage() {
                           type="button"
                           onClick={async () => {
                             if (user?.token) {
-                              await setDefaultBankAccountApi(user.token, account.id);
+                              try {
+                                const res = await setDefaultBankAccountApi(user.token, account.id);
+                                if (!res?.success) {
+                                  addToast(res?.message || "Không thể đặt phương thức mặc định", "error");
+                                  return;
+                                }
+                              } catch {
+                                addToast("Không kết nối được máy chủ. Vui lòng thử lại.", "error");
+                                return;
+                              }
                             }
                             setDefaultPaymentAccount(account.id);
                             addToast("Đã đặt làm phương thức thanh toán mặc định", "success");

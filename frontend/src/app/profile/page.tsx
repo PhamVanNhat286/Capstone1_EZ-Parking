@@ -52,8 +52,10 @@ import {
   updateVehicleApi,
   deleteVehicleApi,
   getWalletApi,
+  getReservationsApi,
 } from "@/lib/api";
 import { Sedan4SeatsIcon, Suv7SeatsIcon, EvCarIcon } from "@/components/ui/VehicleIcons";
+import { GPS_CHANGE_EVENT, readGpsState, requestBrowserGps, setGpsOff } from "@/lib/gps";
 
 const POPULAR_BANKS = [
   { code: "MB", name: "MB Bank", fullName: "Ngân hàng Quân Đội" },
@@ -92,6 +94,10 @@ export default function ProfilePage() {
   const walletBalance = useStore((s) => s.walletBalance);
   const setWalletBalance = useStore((s) => s.setWalletBalance);
   const updateWalletBalance = useStore((s) => s.updateWalletBalance);
+  const completedTripsCount = useStore((s) => s.completedTripsCount);
+  const setCompletedTripsCount = useStore((s) => s.setCompletedTripsCount);
+  const activeTicketsCount = useStore((s) => s.activeTicketsCount);
+  const setActiveTicketsCount = useStore((s) => s.setActiveTicketsCount);
   const savedPaymentAccounts = useStore((s) => s.savedPaymentAccounts || []);
   const addToast = useStore((s) => s.addToast);
 
@@ -139,7 +145,7 @@ export default function ProfilePage() {
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
 
-  // Ví EZ-Space
+  // Ví EZ-Space từ CSDL
   const [walletTransactions, setWalletTransactions] = useState<any[]>([]);
   const [isWalletHistoryOpen, setIsWalletHistoryOpen] = useState(false);
 
@@ -171,13 +177,22 @@ export default function ProfilePage() {
               setWalletBalance(Number(res.data.user.wallet_balance));
             }
             if (Array.isArray(res.data.vehicles)) {
+              const prevVehicles = useStore.getState().vehicles || [];
               setVehicles(
-                res.data.vehicles.map((v: any) => ({
-                  id: String(v.id),
-                  name: v.vehicle_name || v.license_plate,
-                  plate: v.license_plate,
-                  type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
-                }))
+                res.data.vehicles.map((v: any) => {
+                  const idStr = String(v.id);
+                  const existing = prevVehicles.find((pv) => pv.id === idStr);
+                  const type: "Sedan" | "SUV" | "EV" =
+                    v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan";
+                  return {
+                    id: idStr,
+                    name: v.vehicle_name || v.license_plate,
+                    plate: v.license_plate,
+                    type,
+                    evBodyType: type === "EV" ? existing?.evBodyType : undefined,
+                    isPrimary: Boolean(v.is_default),
+                  };
+                })
               );
             }
           }
@@ -201,6 +216,27 @@ export default function ProfilePage() {
 
   useEffect(() => {
     loadWalletData();
+    const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
+    if (!token) {
+      setCompletedTripsCount(null);
+      setActiveTicketsCount(null);
+      return;
+    }
+    let cancelled = false;
+    getReservationsApi(token, "all", 200)
+      .then((res) => {
+        if (cancelled) return;
+        if (res && res.success && Array.isArray(res.data)) {
+          setCompletedTripsCount(res.data.filter((r: any) => r.status === "completed").length);
+          setActiveTicketsCount(
+            res.data.filter((r: any) => r.status === "paid" || r.status === "entered").length
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [user?.token]);
 
   useEffect(() => {
@@ -230,25 +266,27 @@ export default function ProfilePage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordStrength, setPasswordStrength] = useState<"none" | "weak" | "medium" | "strong">("none");
 
-  // GPS state (đồng bộ với sessionStorage / localStorage của trang Khám phá)
-  const [gpsEnabled, setGpsEnabled] = useState(true);
+  // GPS state (đồng bộ tập trung qua lib/gps.ts trên toàn ứng dụng)
+  const [gpsEnabled, setGpsEnabled] = useState(false);
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const status =
-      sessionStorage.getItem("ez_gps_status") || localStorage.getItem("ez_gps_status");
-    if (status === "denied") setGpsEnabled(false);
-    else if (status === "active") setGpsEnabled(true);
+    const sync = () => {
+      const state = readGpsState();
+      setGpsEnabled(state.status === "active");
+    };
+    sync();
+    window.addEventListener(GPS_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(GPS_CHANGE_EVENT, sync);
   }, []);
 
-  // Favorite lots synced with global store and all lots list
+  // Favorite lots synced with global store and live DB lots
   const [allLots, setAllLots] = useState<Lot[]>(lots);
   useEffect(() => {
     getLotsApi().then((apiLots) => {
       if (apiLots && apiLots.length > 0) {
-        const merged: Lot[] = [...lots];
-        apiLots.forEach((al) => {
-          if (!merged.some((m) => m.id === al.id || m.name.toLowerCase() === al.name.toLowerCase())) {
-            merged.push(al);
+        const merged: Lot[] = [...apiLots];
+        lots.forEach((mockLot) => {
+          if (!merged.some((al) => al.id === mockLot.id || al.name.toLowerCase() === mockLot.name.toLowerCase())) {
+            merged.push(mockLot);
           }
         });
         setAllLots(merged);
@@ -270,13 +308,8 @@ export default function ProfilePage() {
     showToast(currentlyFav ? `Đã bỏ ${lotName} khỏi danh sách yêu thích` : `Đã thêm ${lotName} vào bãi đỗ yêu thích`);
   };
 
-  // Real calculation of parking hours from completed bookings
-  const totalHours = history
-    .filter((b) => b.status === "completed" && b.enteredAt && b.exitedAt)
-    .reduce((acc, b) => {
-      const diffHours = Math.max(1, Math.round(((b.exitedAt || 0) - (b.enteredAt || 0)) / (1000 * 60 * 60)));
-      return acc + diffHours;
-    }, 0);
+  // Số lượt đỗ hoàn thành (đồng bộ với CSDL & lưu cache trong store để không bị nháy 0 -> N khi chuyển trang)
+  const displayCompletedTrips = completedTripsCount;
 
   // Avatar initials
   const initials = currentUser.name
@@ -500,13 +533,15 @@ export default function ProfilePage() {
           setIsEditProfileOpen(false);
           showToast("Cập nhật hồ sơ thành công!");
           return;
-        } else if (res.message) {
-          showToast(res.message);
-          setIsSavingProfile(false);
-          return;
         }
+        showToast(res.message || "Không thể cập nhật hồ sơ. Vui lòng thử lại.");
+        setIsSavingProfile(false);
+        return;
       } catch (err) {
         console.error("Lỗi cập nhật hồ sơ backend:", err);
+        showToast("Lỗi kết nối máy chủ. Hồ sơ chưa được lưu.");
+        setIsSavingProfile(false);
+        return;
       }
     }
 
@@ -540,12 +575,14 @@ export default function ProfilePage() {
         });
         if (res.success && res.data) {
           createdId = String(res.data.id);
-        } else if (!res.success) {
+        } else {
           showToast(res.message || "Không thể thêm xe vào hệ thống");
           return;
         }
       } catch (err) {
         console.warn("Lỗi lưu xe backend:", err);
+        showToast("Không kết nối được máy chủ. Xe chưa được lưu.");
+        return;
       }
     }
 
@@ -573,13 +610,19 @@ export default function ProfilePage() {
     const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
     if (token) {
       try {
-        await updateVehicleApi(token, isEditVehicleOpen.id, {
+        const res = await updateVehicleApi(token, isEditVehicleOpen.id, {
           vehicle_name: editVName.trim(),
           license_plate: editVPlate.trim().toUpperCase(),
           vehicle_type: editVType,
         });
+        if (!res?.success) {
+          showToast(res?.message || "Không thể cập nhật thông tin xe.");
+          return;
+        }
       } catch (err) {
         console.warn("Lỗi sửa xe backend:", err);
+        showToast("Không kết nối được máy chủ. Xe chưa được cập nhật.");
+        return;
       }
     }
 
@@ -599,9 +642,15 @@ export default function ProfilePage() {
       const token = user?.token || (typeof window !== "undefined" ? localStorage.getItem("ezspace_token") : null);
       if (token) {
         try {
-          await deleteVehicleApi(token, v.id);
+          const res = await deleteVehicleApi(token, v.id);
+          if (!res?.success) {
+            showToast(res?.message || "Không thể xóa xe này.");
+            return;
+          }
         } catch (err) {
           console.warn("Lỗi xóa xe backend:", err);
+          showToast("Không kết nối được máy chủ. Xe chưa được xóa.");
+          return;
         }
       }
       deleteVehicle(v.id);
@@ -624,8 +673,8 @@ export default function ProfilePage() {
       showToast("Mật khẩu xác nhận không khớp!");
       return;
     }
-    if (newPassword.length < 6) {
-      showToast("Mật khẩu mới phải từ 6 ký tự trở lên!");
+    if (newPassword.length < 8) {
+      showToast("Mật khẩu mới phải từ 8 ký tự trở lên!");
       return;
     }
 
@@ -646,6 +695,9 @@ export default function ProfilePage() {
         }
       } catch (err) {
         console.error("Lỗi đổi mật khẩu:", err);
+        setIsSavingPassword(false);
+        showToast("Không kết nối được máy chủ. Đổi mật khẩu thất bại!");
+        return;
       }
     }
 
@@ -741,27 +793,50 @@ export default function ProfilePage() {
             </button>
           </div>
 
-          {/* 3 Ô Thống Kê Nhỏ (Lượt đỗ, Giờ đỗ, Xe của tôi) */}
+          {/* 3 Ô Thống Kê Nhỏ (Lượt đỗ, Vé đang có, Xe của tôi) */}
           <div className="grid grid-cols-3 gap-2.5 mt-5">
-            <div className="bg-white/90 backdrop-blur rounded-2xl p-2.5 text-center shadow-sm border border-white">
+            <Link
+              href="/history"
+              className="bg-white/90 backdrop-blur rounded-2xl p-2.5 text-center shadow-sm border border-white hover:border-blue-100 active:scale-[0.98] transition"
+            >
               <span className="text-[10px] font-bold text-slate-600 block uppercase tracking-wider">Lượt đỗ</span>
-              <div className="text-lg font-extrabold text-primary mt-0.5">
-                {history.length}
+              <div className="text-lg font-extrabold text-primary mt-0.5 min-h-[28px] flex items-center justify-center">
+                {displayCompletedTrips !== null ? (
+                  displayCompletedTrips
+                ) : user?.token ? (
+                  <span className="inline-block w-5 h-5 rounded-md bg-blue-100/70 animate-pulse" />
+                ) : (
+                  0
+                )}
               </div>
               <span className="text-[9px] text-slate-600 font-medium">lượt tích lũy</span>
-            </div>
-            <div className="bg-white/90 backdrop-blur rounded-2xl p-2.5 text-center shadow-sm border border-white">
-              <span className="text-[10px] font-bold text-slate-600 block uppercase tracking-wider">Giờ đỗ</span>
-              <div className="text-lg font-extrabold text-slate-800 mt-0.5">
-                {totalHours}<span className="text-xs font-semibold text-slate-500">h</span>
+            </Link>
+            <Link
+              href="/active-tickets"
+              className="bg-white/90 backdrop-blur rounded-2xl p-2.5 text-center shadow-sm border border-white hover:border-blue-100 active:scale-[0.98] transition"
+            >
+              <span className="text-[10px] font-bold text-slate-600 block uppercase tracking-wider">Vé đang có</span>
+              <div className="text-lg font-extrabold text-primary mt-0.5 min-h-[28px] flex items-center justify-center">
+                {activeTicketsCount !== null ? (
+                  activeTicketsCount
+                ) : user?.token ? (
+                  <span className="inline-block w-5 h-5 rounded-md bg-blue-100/70 animate-pulse" />
+                ) : (
+                  0
+                )}
               </div>
-              <span className="text-[9px] text-slate-600 font-medium">trong tháng</span>
-            </div>
-            <div className="bg-white/90 backdrop-blur rounded-2xl p-2.5 text-center shadow-sm border border-white">
+              <span className="text-[9px] text-slate-600 font-medium">vé hiệu lực</span>
+            </Link>
+            <Link
+              href="/my-vehicles"
+              className="bg-white/90 backdrop-blur rounded-2xl p-2.5 text-center shadow-sm border border-white hover:border-blue-100 active:scale-[0.98] transition"
+            >
               <span className="text-[10px] font-bold text-slate-600 block uppercase tracking-wider">Xe của tôi</span>
-              <div className="text-lg font-extrabold text-primary mt-0.5">{vehicles.length}</div>
+              <div className="text-lg font-extrabold text-primary mt-0.5 min-h-[28px] flex items-center justify-center">
+                {vehicles.length}
+              </div>
               <span className="text-[9px] text-slate-600 font-medium">phương tiện</span>
-            </div>
+            </Link>
           </div>
         </div>
 
@@ -1087,18 +1162,26 @@ export default function ProfilePage() {
                   <input
                     type="checkbox"
                     checked={gpsEnabled}
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const next = e.target.checked;
-                      setGpsEnabled(next);
-                      try {
-                        sessionStorage.setItem("ez_gps_status", next ? "active" : "denied");
-                        localStorage.setItem("ez_gps_status", next ? "active" : "denied");
-                        if (!next) {
-                          sessionStorage.removeItem("ez_gps_coords");
-                          localStorage.removeItem("ez_gps_coords");
-                        }
-                      } catch { }
-                      showToast(next ? "Đã bật định vị GPS" : "Đã tắt định vị GPS");
+                      if (!next) {
+                        setGpsOff();
+                        setGpsEnabled(false);
+                        showToast("Đã tắt định vị GPS");
+                        return;
+                      }
+                      setGpsEnabled(true);
+                      const result = await requestBrowserGps({ markActiveImmediately: true });
+                      if (result.ok) {
+                        setGpsEnabled(true);
+                        showToast("Đã bật định vị GPS");
+                      } else if (result.reason === "denied") {
+                        setGpsEnabled(false);
+                        showToast("Trình duyệt đang chặn quyền GPS. Hãy bật lại trên thanh địa chỉ.");
+                      } else {
+                        setGpsEnabled(true);
+                        showToast("Đã bật định vị GPS");
+                      }
                     }}
                     className="sr-only peer"
                   />
