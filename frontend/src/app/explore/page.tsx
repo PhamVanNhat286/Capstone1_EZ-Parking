@@ -994,6 +994,8 @@ function ExploreContent() {
               const availableCount = lot.available?.total ?? 0;
               const isFull = availableCount === 0;
               const activeRate = getCurrentLotRate(lot.id, lot.price);
+              const preview = lot.previewSlots?.slice(0, 8) || [];
+              const previewFree = preview.filter((slot) => slot.status === "available").length;
 
               return (
                 <div
@@ -1060,6 +1062,12 @@ function ExploreContent() {
 
                     {/* Sơ đồ 8 ô đầu tiên của bãi (đồng bộ đúng mã ô thật trong CSDL) */}
                     <div className="mt-2.5 p-2 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="text-[9px] font-bold text-slate-400 mb-1.5 flex items-center justify-between">
+                        <span>SƠ ĐỒ TRỰC QUAN</span>
+                        <span className={isFull ? "text-rose-600" : "text-emerald-600"}>
+                          {preview.length ? `${previewFree}/${preview.length} TRỐNG` : "DỮ LIỆU MẪU"}
+                        </span>
+                      </div>
                       <div className="grid grid-cols-4 gap-1.5">
                         {(() => {
                           const fallbackPrefix =

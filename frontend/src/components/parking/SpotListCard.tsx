@@ -79,9 +79,9 @@ const SpotListCard = forwardRef<HTMLDivElement, Props>(function SpotListCard(
 
         {/* Cột giá + nút */}
         <div className="shrink-0 flex flex-col items-end justify-between gap-2">
-          <div className="text-right">
-            <p className="text-base font-black text-slate-900 leading-none">{money(pricePerHour)}</p>
-            <p className="text-[10px] text-slate-400 font-semibold">/giờ</p>
+          <div className="flex items-baseline gap-0.5 whitespace-nowrap">
+            <span className="text-base font-black text-slate-900">{money(pricePerHour)}</span>
+            <span className="text-[10px] text-slate-500 font-semibold">/giờ</span>
           </div>
           <button
             type="button"
