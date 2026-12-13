@@ -8,7 +8,6 @@ import PartnerSignIn from './PartnerSignIn';
 
 type Workspace = {
   db: PartnerData; managerId: string; selectedId: string; select: (id: string) => void;
-  commissionRate: number;
   refresh: () => Promise<void>; saveEditor: (editor: PartnerEditor, input: object) => Promise<void>;
   mutate: (path: string, input: object, method?: string) => Promise<void>;
   call: <T>(path: string, input: object, write?: boolean) => Promise<T>;
