@@ -21,11 +21,7 @@ import BottomSheet from "@/components/ui/BottomSheet";
 import { KIND_LABEL, conflictsWith, fmtDay, fmtHm, kindFits } from "@/lib/spot-utils";
 import { calculateDetailedFee, getRateForHour } from "@/lib/pricing";
 import { bookingDuration, formatBookingTime } from "@/lib/booking-time";
-import dayjs from "dayjs";
-import "dayjs/locale/vi";
-import { DateTimePicker } from "@mui/x-date-pickers/DateTimePicker";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
+import BookingTimeInputs from "@/components/parking/BookingTimeInputs";
 
 const money = (n: number) => Math.round(n).toLocaleString("vi-VN") + "đ";
 
@@ -666,25 +662,7 @@ export default function ParkingMapPage() {
               </span>
             </div>
 
-            <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="vi" localeText={{
-              fieldDayPlaceholder: () => "--",
-              fieldMonthPlaceholder: () => "--",
-              fieldYearPlaceholder: () => "----",
-              fieldHoursPlaceholder: () => "--",
-              fieldMinutesPlaceholder: () => "--",
-            }}>
-              <div className="grid grid-cols-1 gap-2">
-                <DateTimePicker label="Giờ vào" value={startTime ? dayjs(startTime) : null}
-                  onChange={(value) => setStartTime(value?.isValid() ? value.toDate().toISOString() : "")}
-                  format="DD/MM/YYYY HH:mm" ampm={false} minutesStep={5} disablePast minDateTime={dayjs()} maxDateTime={dayjs().add(30, "day")}
-                  slotProps={{ popper: { sx: { zIndex: 200 } }, dialog: { sx: { zIndex: 200 } }, textField: { size: "small", fullWidth: true, error: false, sx: { "& .MuiOutlinedInput-root": { backgroundColor: "#ffffff", borderRadius: "10px", "& fieldset": { borderColor: "#cbd5e1 !important" }, "&:hover fieldset": { borderColor: "#94a3b8 !important" }, "&.Mui-focused fieldset": { borderColor: "#2563eb !important" } }, "& .MuiInputLabel-root": { color: "#64748b !important" }, "& .MuiInputLabel-root.Mui-focused": { color: "#2563eb !important" } } } }} />
-                <DateTimePicker label="Giờ ra" value={endTime ? dayjs(endTime) : null}
-                  onChange={(value) => setEndTime(value?.isValid() ? value.toDate().toISOString() : "")}
-                  format="DD/MM/YYYY HH:mm" ampm={false} minutesStep={5}
-                  minDateTime={startTime ? dayjs(startTime).add(1, "hour") : dayjs().startOf("day")}
-                  slotProps={{ popper: { sx: { zIndex: 200 } }, dialog: { sx: { zIndex: 200 } }, textField: { size: "small", fullWidth: true, error: false, sx: { "& .MuiOutlinedInput-root": { backgroundColor: "#ffffff", borderRadius: "10px", "& fieldset": { borderColor: "#cbd5e1 !important" }, "&:hover fieldset": { borderColor: "#94a3b8 !important" }, "&.Mui-focused fieldset": { borderColor: "#2563eb !important" } }, "& .MuiInputLabel-root": { color: "#64748b !important" }, "& .MuiInputLabel-root.Mui-focused": { color: "#2563eb !important" } } } }} />
-              </div>
-            </LocalizationProvider>
+            <BookingTimeInputs startTime={startTime} endTime={endTime} onStartChange={setStartTime} onEndChange={setEndTime} />
             {startTime && new Date(startTime).getTime() < Date.now() ? (
               <p role="alert" className="text-xs font-semibold text-rose-600">Giờ vào phải sau thời điểm hiện tại.</p>
             ) : !durationInfo && startTime && endTime ? (
@@ -709,10 +687,11 @@ export default function ParkingMapPage() {
                 <button
                   key={h}
                   type="button"
+                  disabled={!startTime}
                   onClick={() => applyQuickHours(h)}
                   className={clsx(
-                    "text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-all active:scale-95",
-                    durationInfo?.hours === h && !durationInfo?.isNextDay
+                    "text-[11px] font-bold px-2.5 py-1 rounded-lg border transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed",
+                    durationInfo?.minutes === h * 60
                       ? "bg-blue-600 text-white border-blue-600 shadow-sm"
                       : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
                   )}

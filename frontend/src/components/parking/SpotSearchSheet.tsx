@@ -3,11 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CarFront, Clock3, Search, Truck, Zap } from "lucide-react";
 import { clsx } from "clsx";
-import dayjs from "dayjs";
-import "dayjs/locale/vi";
-import { DateTimePicker } from "@mui/x-date-pickers/DateTimePicker";
-import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
-import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
+import BookingTimeInputs from "@/components/parking/BookingTimeInputs";
 import BottomSheet from "@/components/ui/BottomSheet";
 import type { Kind, Spot } from "@/components/parking/ParkingSpotCard";
 import { conflictsWith, kindFits, type TimeRange } from "@/lib/spot-utils";
@@ -30,18 +26,6 @@ function roundedNow() {
   d.setMinutes(d.getMinutes() + 5 - (d.getMinutes() % 5));
   return d;
 }
-
-const PICKER_FIELD_SX = {
-  "& .MuiOutlinedInput-root": {
-    backgroundColor: "#ffffff",
-    borderRadius: "10px",
-    "& fieldset": { borderColor: "#cbd5e1 !important" },
-    "&:hover fieldset": { borderColor: "#94a3b8 !important" },
-    "&.Mui-focused fieldset": { borderColor: "#2563eb !important" },
-  },
-  "& .MuiInputLabel-root": { color: "#64748b !important" },
-  "& .MuiInputLabel-root.Mui-focused": { color: "#2563eb !important" },
-};
 
 const QUICK = [
   { label: "1h", hours: 1 },
@@ -121,50 +105,7 @@ export default function SpotSearchSheet({ isOpen, onClose, spots, defaultKind, c
             </span>
           </div>
 
-          <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="vi">
-            <div className="grid grid-cols-1 gap-2.5">
-              <DateTimePicker
-                label="Giờ vào"
-                value={startTime ? dayjs(startTime) : null}
-                onChange={(value) => {
-                  if (!value?.isValid()) {
-                    setStartTime("");
-                    return;
-                  }
-                  const nextStart = value.toDate();
-                  setStartTime(nextStart.toISOString());
-                  if (endTime && new Date(endTime).getTime() - nextStart.getTime() < 3600_000) {
-                    setEndTime(new Date(nextStart.getTime() + 3600_000).toISOString());
-                  }
-                }}
-                format="DD/MM/YYYY HH:mm"
-                ampm={false}
-                minutesStep={5}
-                disablePast
-                minDateTime={dayjs()}
-                maxDateTime={dayjs().add(30, "day")}
-                slotProps={{
-                  popper: { sx: { zIndex: 200 } },
-                  dialog: { sx: { zIndex: 200 } },
-                  textField: { size: "small", fullWidth: true, error: false, sx: PICKER_FIELD_SX },
-                }}
-              />
-              <DateTimePicker
-                label="Giờ ra"
-                value={endTime ? dayjs(endTime) : null}
-                onChange={(value) => setEndTime(value?.isValid() ? value.toDate().toISOString() : "")}
-                format="DD/MM/YYYY HH:mm"
-                ampm={false}
-                minutesStep={5}
-                minDateTime={startTime ? dayjs(startTime).add(1, "hour") : dayjs().startOf("day")}
-                slotProps={{
-                  popper: { sx: { zIndex: 200 } },
-                  dialog: { sx: { zIndex: 200 } },
-                  textField: { size: "small", fullWidth: true, error: false, sx: PICKER_FIELD_SX },
-                }}
-              />
-            </div>
-          </LocalizationProvider>
+          <BookingTimeInputs startTime={startTime} endTime={endTime} onStartChange={setStartTime} onEndChange={setEndTime} />
 
           <div className="flex items-center gap-1.5">
             <span className="text-[10px] font-semibold text-slate-400 shrink-0">Chọn nhanh:</span>
