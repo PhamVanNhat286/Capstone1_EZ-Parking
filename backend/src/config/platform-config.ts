@@ -1,4 +1,6 @@
+import type { PoolClient } from "pg";
 import { pool } from "./db";
+import { OVERDUE_PENALTY_BLOCK_MINUTES, OVERDUE_PENALTY_PER_BLOCK } from "./booking-policy";
 
 export interface PlatformConfig {
   hold_timeout_minutes: number;
@@ -6,6 +8,8 @@ export interface PlatformConfig {
   deposit_amount: number;
   commission_rate: number;
   maintenance_mode: boolean;
+  overdue_penalty_block_minutes: number;
+  overdue_penalty_per_block: number;
 }
 
 export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
@@ -14,6 +18,8 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   deposit_amount: 50000,
   commission_rate: 5,
   maintenance_mode: false,
+  overdue_penalty_block_minutes: OVERDUE_PENALTY_BLOCK_MINUTES,
+  overdue_penalty_per_block: OVERDUE_PENALTY_PER_BLOCK,
 };
 
 function sanitizeConfig(raw: Record<string, unknown> | null | undefined): PlatformConfig {
@@ -22,6 +28,8 @@ function sanitizeConfig(raw: Record<string, unknown> | null | undefined): Platfo
   const arrival = Number(raw.arrival_timeout_minutes);
   const deposit = Number(raw.deposit_amount);
   const commission = Number(raw.commission_rate);
+  const overdueBlock = Number(raw.overdue_penalty_block_minutes);
+  const overduePenalty = Number(raw.overdue_penalty_per_block);
 
   return {
     hold_timeout_minutes:
@@ -44,6 +52,14 @@ function sanitizeConfig(raw: Record<string, unknown> | null | undefined): Platfo
       typeof raw.maintenance_mode === "boolean"
         ? raw.maintenance_mode
         : DEFAULT_PLATFORM_CONFIG.maintenance_mode,
+    overdue_penalty_block_minutes:
+      Number.isInteger(overdueBlock) && overdueBlock >= 1 && overdueBlock <= 60
+        ? overdueBlock
+        : DEFAULT_PLATFORM_CONFIG.overdue_penalty_block_minutes,
+    overdue_penalty_per_block:
+      Number.isInteger(overduePenalty) && overduePenalty >= 1000 && overduePenalty <= 200000
+        ? overduePenalty
+        : DEFAULT_PLATFORM_CONFIG.overdue_penalty_per_block,
   };
 }
 
@@ -51,10 +67,10 @@ function sanitizeConfig(raw: Record<string, unknown> | null | undefined): Platfo
  * Load the latest platform configuration saved by Admin in audit_logs.
  * Falls back to defaults safely if not yet configured or if unavailable.
  */
-export async function loadPlatformConfig(): Promise<PlatformConfig> {
-  let client;
+export async function loadPlatformConfig(existingClient?: PoolClient): Promise<PlatformConfig> {
+  let ownedClient: PoolClient | undefined;
   try {
-    client = await pool.connect();
+    const client = existingClient ?? (ownedClient = await pool.connect());
     const res = await client.query(
       `SELECT new_value
        FROM audit_logs
@@ -68,7 +84,7 @@ export async function loadPlatformConfig(): Promise<PlatformConfig> {
   } catch {
     return { ...DEFAULT_PLATFORM_CONFIG };
   } finally {
-    client?.release();
+    ownedClient?.release();
   }
 }
 

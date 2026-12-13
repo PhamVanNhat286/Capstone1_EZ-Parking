@@ -90,13 +90,6 @@ export default function WalletPaymentPage() {
   }, []);
 
   useEffect(() => {
-    if (!user?.token) return;
-    void getWalletApi(user.token).then((result) => {
-      if (result?.success) setWalletBalance(Number(result.data?.balance || 0));
-    }).catch(() => setError('Không tải được số dư ví. Vui lòng thử lại.'));
-  }, [user?.token, setWalletBalance]);
-
-  useEffect(() => {
     if (!booking?.lotId) return;
     let cancelled = false;
     const base = lots.find((lot) => lot.id === booking.lotId) || lots[0];

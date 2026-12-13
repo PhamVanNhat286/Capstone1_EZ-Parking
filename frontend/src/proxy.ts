@@ -55,7 +55,7 @@ export function proxy(request: NextRequest) {
 
   // Bảo vệ /admin nếu có cookie role không hợp lệ
   if (matchesRoute(pathname, ADMIN_ROUTES)) {
-    if (role && role !== "admin" && role !== "owner") {
+    if (role && role !== "admin") {
       return NextResponse.redirect(new URL("/explore", request.url));
     }
   }

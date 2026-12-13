@@ -121,7 +121,7 @@ function AuthGuardInner({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const isAdmin = user?.role === "admin" || user?.role === "owner";
+    const isAdmin = user?.role === "admin";
 
     if (!user && !isPublicPath(pathname) && !isOpenPath(pathname)) {
       clearAuthCookies();

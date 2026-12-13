@@ -62,7 +62,7 @@ function PaymentResult() {
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
 
-  const targetBookingId = bookingIdParam || booking?.id || payment?.booking_id || '';
+  const targetBookingId = bookingIdParam || payment?.booking_id || booking?.id || '';
   const vehicle = vehicles.find((v) => v.id === booking?.vehicleId);
   const fallbackLot = booking?.lotId ? findFallbackLot(booking.lotId) : undefined;
   const [lot, setLot] = useState<{ name: string; address?: string } | undefined>(
@@ -114,6 +114,7 @@ function PaymentResult() {
     }
 
     let stopped = false;
+    let timer: number | undefined;
     const poll = async () => {
       try {
         const response = await fetch(`${API_BASE_URL}/payment/${method}-status/${attempt}`, { cache: 'no-store' });
@@ -122,19 +123,23 @@ function PaymentResult() {
         if (stopped) return;
         setPayment(data.payment);
         setError('');
+        if (['success', 'failed', 'expired', 'late'].includes(data.payment?.status)) {
+          stopped = true;
+          if (timer !== undefined) window.clearInterval(timer);
+        }
       } catch (cause) {
         if (!stopped) setError(cause instanceof Error ? cause.message : 'Không đọc được kết quả thanh toán.');
       }
     };
 
     void poll();
-    const timer = window.setInterval(() => {
-      void poll();
+    timer = window.setInterval(() => {
+      if (!stopped) void poll();
     }, 3000);
 
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearInterval(timer);
     };
   }, [attempt, method]);
 

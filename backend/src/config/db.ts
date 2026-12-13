@@ -25,6 +25,10 @@ export const pool = new Pool(
       }
 );
 
+pool.on("error", (err) => {
+  console.error("[Database] Idle pool client error:", err.message);
+});
+
 // Helper query function
 export const query = (text: string, params?: any[]) => pool.query(text, params);
 
@@ -53,6 +57,9 @@ export const initDbTables = async () => {
         created_at  TIMESTAMPTZ     NOT NULL DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_email_otps_email_purpose ON email_otps (email, purpose);
+      ALTER TABLE email_otps ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+      ALTER TABLE reservations ADD COLUMN IF NOT EXISTS voucher_code VARCHAR(32);
+      ALTER TABLE reservations ADD COLUMN IF NOT EXISTS discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
       CREATE INDEX IF NOT EXISTS idx_reservations_vehicle_status ON reservations (vehicle_id, status);
 

@@ -19,6 +19,10 @@ export type Lot = {
   labels: string[];
   gradient: string;
   image: string;
+  previewSlots?: Array<{
+    code: string;
+    status: "available" | "holding" | "occupied" | "unavailable";
+  }>;
 };
 
 export const lots: Lot[] = [

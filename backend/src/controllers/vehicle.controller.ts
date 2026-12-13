@@ -102,7 +102,11 @@ export const updateVehicle = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    const vehicleId = req.params.id;
+    const vehicleId = Number(req.params.id);
+    if (!Number.isSafeInteger(vehicleId) || vehicleId <= 0) {
+      res.status(400).json({ success: false, message: "Mã phương tiện không hợp lệ" });
+      return;
+    }
     const { license_plate, vehicle_name, vehicle_type } = req.body;
 
     const cleanPlate = license_plate ? license_plate.trim().toUpperCase() : null;
@@ -137,7 +141,14 @@ export const updateVehicle = async (req: AuthRequest, res: Response): Promise<vo
       message: "Cập nhật thông tin xe thành công",
       data: result.rows[0],
     });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "23505") {
+      res.status(409).json({
+        success: false,
+        message: "Biển số xe này đã tồn tại trên hệ thống",
+      });
+      return;
+    }
     console.error("Lỗi cập nhật xe:", error);
     res.status(500).json({
       success: false,
@@ -154,7 +165,11 @@ export const deleteVehicle = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    const vehicleId = req.params.id;
+    const vehicleId = Number(req.params.id);
+    if (!Number.isSafeInteger(vehicleId) || vehicleId <= 0) {
+      res.status(400).json({ success: false, message: "Mã phương tiện không hợp lệ" });
+      return;
+    }
     const result = await query(
       "DELETE FROM vehicles WHERE id = $1 AND user_id = $2 RETURNING id, license_plate;",
       [vehicleId, req.user.id]
@@ -173,7 +188,14 @@ export const deleteVehicle = async (req: AuthRequest, res: Response): Promise<vo
       message: "Đã xóa phương tiện thành công",
       data: result.rows[0],
     });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "23503") {
+      res.status(409).json({
+        success: false,
+        message: "Không thể xóa xe này vì đã có lịch sử đặt chỗ gắn liền với biển số.",
+      });
+      return;
+    }
     console.error("Lỗi xóa xe:", error);
     res.status(500).json({
       success: false,

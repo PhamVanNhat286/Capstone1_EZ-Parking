@@ -143,7 +143,7 @@ router.post('/create-vnpay', authenticateToken, async (req: AuthRequest, res: Re
     const { bookingId } = req.body;
     const reservation = await getHeldReservation(bookingId);
     if (!reservation) return res.status(400).json({ success: false, message: 'Đơn giữ chỗ không còn hiệu lực' });
-    if (reservation.userId !== userId && req.user?.role !== 'admin') {
+    if (Number(reservation.userId) !== Number(userId) && req.user?.role !== 'admin') {
       return res.status(403).json({ success: false, message: 'Bạn không có quyền thanh toán cho đơn giữ chỗ này' });
     }
     const { tmnCode, secret } = credentials();

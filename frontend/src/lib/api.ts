@@ -65,6 +65,7 @@ export async function getLotsApi(): Promise<Lot[]> {
         labels: extra.labels,
         gradient: extra.gradient,
         image: extra.image,
+        previewSlots: Array.isArray(item.preview_slots) ? item.preview_slots : undefined,
       };
     });
   } catch (error) {
@@ -100,7 +101,14 @@ export async function getLotSlotsApi(lotId: string, token?: string) {
       id: s.code || `A${s.id}`,
       dbId: s.id,
       type: s.slot_type === "ev_charging" ? "ev" : s.slot_type === "large" ? "suv" : "sedan",
-      status: s.status === "available" ? "empty" : s.status,
+      status:
+        s.status === "available"
+          ? "empty"
+          : s.status === "holding"
+            ? "held"
+            : s.status === "unavailable"
+              ? "disabled"
+              : s.status,
       rowIndex: s.row_index,
       colIndex: s.col_index,
       isElevator: s.col_index === 0,
@@ -320,6 +328,36 @@ export async function payDepositApi(reservationId: string | number, provider = "
   return res.json().catch(() => ({ success: false }));
 }
 
+export async function applyReservationVoucherApi(
+  reservationId: string | number,
+  voucherCode: string | null,
+  paymentMethod?: "wallet" | "vnpay" | "bank" | null,
+  token?: string
+) {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+
+  const res = await fetch(`${API_BASE_URL}/reservations/${reservationId}/apply-voucher`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      voucher_code: voucherCode,
+      payment_method: paymentMethod ?? null,
+    }),
+  });
+  return res.json().catch(() => ({ success: false, message: "Lỗi kết nối máy chủ" })) as Promise<{
+    success: boolean;
+    message?: string;
+    data?: {
+      reservation_id: number;
+      voucher_code: string | null;
+      discount_amount: number;
+      raw_booked_fee: number;
+      final_booked_fee: number;
+    };
+  }>;
+}
+
 export async function getActiveReservationApi(token?: string) {
   const headers: Record<string, string> = {};
   if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -402,8 +440,65 @@ export async function kioskScanInApi(
   return res.json().catch(() => ({ success: false, message: "Lỗi kết nối máy chủ" }));
 }
 
+export interface CheckoutPaymentInfo {
+  attempt_id: string;
+  booking_id: string;
+  transfer_code: string;
+  transfer_content: string;
+  amount_vnd: number;
+  bank_bin: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  qr_url: string;
+  expires_at: string;
+  status: "pending" | "success" | "late" | "expired";
+  purpose?: "deposit" | "checkout";
+  checkout_total_vnd?: number;
+  overdue_fee_vnd?: number;
+  overdue_minutes?: number;
+  overdue_blocks?: number;
+}
+
+export interface CheckoutSummaryData {
+  reservation_id: number;
+  slot_code: string;
+  lot_name: string;
+  vehicle_plate?: string | null;
+  vehicle_name?: string | null;
+  customer_name?: string | null;
+  check_in_at?: string;
+  check_out_at?: string;
+  expected_end_time?: string;
+  duration_minutes: number;
+  duration_text: string;
+  booked_hours: number;
+  booked_fee: number;
+  overdue_minutes: number;
+  overdue_blocks: number;
+  overdue_hours: number;
+  penalty_block_minutes: number;
+  penalty_per_block: number;
+  overdue_fee: number;
+  deposit_amount: number;
+  total_amount: number;
+  additional_fee: number;
+  refund_fee: number;
+  status?: string;
+  payment_required?: boolean;
+  payment?: CheckoutPaymentInfo | null;
+  active_payment?: CheckoutPaymentInfo | null;
+  qr_error?: string;
+}
+
 export async function kioskScanOutApi(
-  data: { ticket_code?: string; reservation_id?: string | number; slot_code?: string; parking_lot_id?: string | number },
+  data: {
+    ticket_code?: string;
+    reservation_id?: string | number;
+    slot_code?: string;
+    parking_lot_id?: string | number;
+    confirm_cash?: boolean;
+  },
   token?: string
 ) {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -414,6 +509,54 @@ export async function kioskScanOutApi(
     headers,
     body: JSON.stringify(data),
   });
+  return res.json().catch(() => ({ success: false, message: "Lỗi kết nối máy chủ" }));
+}
+
+export async function getCheckoutQuoteApi(reservationId: string | number, token?: string) {
+  const headers: Record<string, string> = {};
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE_URL}/reservations/${encodeURIComponent(String(reservationId))}/checkout-quote`, {
+    headers,
+    cache: "no-store",
+  });
+  return res.json().catch(() => ({ success: false, message: "Lỗi kết nối máy chủ" })) as Promise<{
+    success: boolean;
+    message?: string;
+    data?: CheckoutSummaryData;
+  }>;
+}
+
+export async function createCheckoutBankQrApi(reservationId: string | number, token?: string) {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE_URL}/payment/create-checkout-bank`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ reservationId }),
+  });
+  return res.json().catch(() => ({ success: false, message: "Lỗi kết nối máy chủ" }));
+}
+
+export async function getBankPaymentStatusApi(attemptId: string) {
+  const res = await fetch(`${API_BASE_URL}/payment/bank-status/${encodeURIComponent(attemptId)}`, {
+    cache: "no-store",
+  });
+  return res.json().catch(() => ({ success: false })) as Promise<{
+    success: boolean;
+    payment?: CheckoutPaymentInfo;
+  }>;
+}
+
+export async function payCheckoutWalletApi(reservationId: string | number, token?: string) {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const res = await fetch(
+    `${API_BASE_URL}/reservations/${encodeURIComponent(String(reservationId))}/pay-checkout-wallet`,
+    {
+      method: "POST",
+      headers,
+    }
+  );
   return res.json().catch(() => ({ success: false, message: "Lỗi kết nối máy chủ" }));
 }
 
@@ -667,6 +810,8 @@ export interface PlatformConfig {
   deposit_amount: number;
   commission_rate: number;
   maintenance_mode: boolean;
+  overdue_penalty_block_minutes: number;
+  overdue_penalty_per_block: number;
 }
 
 export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
@@ -675,6 +820,8 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   deposit_amount: 50000,
   commission_rate: 5,
   maintenance_mode: false,
+  overdue_penalty_block_minutes: 5,
+  overdue_penalty_per_block: 5000,
 };
 
 export async function getPlatformConfigApi(): Promise<PlatformConfig> {
@@ -688,6 +835,10 @@ export async function getPlatformConfigApi(): Promise<PlatformConfig> {
       deposit_amount: Number(json.data.deposit_amount) || DEFAULT_PLATFORM_CONFIG.deposit_amount,
       commission_rate: Number(json.data.commission_rate) || DEFAULT_PLATFORM_CONFIG.commission_rate,
       maintenance_mode: Boolean(json.data.maintenance_mode),
+      overdue_penalty_block_minutes:
+        Number(json.data.overdue_penalty_block_minutes) || DEFAULT_PLATFORM_CONFIG.overdue_penalty_block_minutes,
+      overdue_penalty_per_block:
+        Number(json.data.overdue_penalty_per_block) || DEFAULT_PLATFORM_CONFIG.overdue_penalty_per_block,
     };
   } catch {
     return { ...DEFAULT_PLATFORM_CONFIG };

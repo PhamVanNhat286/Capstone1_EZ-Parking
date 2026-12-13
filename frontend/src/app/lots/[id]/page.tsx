@@ -168,13 +168,21 @@ export default function ParkingMapPage() {
           : result?.message || "Không tải được danh sách xe. Vui lòng thử lại.");
         return;
       }
-      const serverVehicles: Vehicle[] = result.data.map((v: any) => ({
-        id: String(v.id),
-        name: v.vehicle_name || v.license_plate,
-        plate: v.license_plate,
-        type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
-        isPrimary: !!v.is_default,
-      }));
+      const prevVehicles = useStore.getState().vehicles || [];
+      const serverVehicles: Vehicle[] = result.data.map((v: any) => {
+        const idStr = String(v.id);
+        const existing = prevVehicles.find((pv) => pv.id === idStr);
+        const type: "Sedan" | "SUV" | "EV" =
+          v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan";
+        return {
+          id: idStr,
+          name: v.vehicle_name || v.license_plate,
+          plate: v.license_plate,
+          type,
+          evBodyType: type === "EV" ? existing?.evBodyType : undefined,
+          isPrimary: Boolean(v.is_default),
+        };
+      });
       setVehicles(serverVehicles);
       setVehiclesReady(true);
     }).catch(() => {

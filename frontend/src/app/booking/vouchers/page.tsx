@@ -1,10 +1,11 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowLeft, Check, Tag } from "lucide-react";
 import { clsx } from "clsx";
 import { useStore } from "@/store";
+import { applyReservationVoucherApi, getReservationsApi } from "@/lib/api";
 import { lots } from "@/lib/mock/lots";
 import {
   checkVoucherEligibility,
@@ -20,12 +21,29 @@ function BookingVouchersInner() {
   const activeBooking = useStore((s) => s.activeBooking);
   const vehicles = useStore((s) => s.vehicles);
   const history = useStore((s) => s.history);
+  const user = useStore((s) => s.user);
   const appliedVoucherCode = useStore((s) => s.appliedVoucherCode);
   const applyVoucher = useStore((s) => s.applyVoucher);
   const clearVoucher = useStore((s) => s.clearVoucher);
   const addToast = useStore((s) => s.addToast);
 
   const [promoInput, setPromoInput] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [dbHasPastPaidBooking, setDbHasPastPaidBooking] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!user?.token) return;
+    let cancelled = false;
+    void getReservationsApi(user.token, "all", 20).then((res) => {
+      if (!cancelled && res?.success && Array.isArray(res.data)) {
+        const hasPast = res.data.some((r: { status?: string }) =>
+          ["paid", "entered", "completed"].includes(String(r.status || ""))
+        );
+        setDbHasPastPaidBooking(hasPast);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [user?.token]);
 
   const paymentMethodParam = searchParams?.get("method");
   const paymentMethod: VoucherContext["paymentMethod"] =
@@ -38,9 +56,9 @@ function BookingVouchersInner() {
   const voucherCtx: VoucherContext = useMemo(() => {
     const vehicle = vehicles.find((v) => v.id === activeBooking?.vehicleId);
     const lot = lots.find((l) => l.id === activeBooking?.lotId);
-    const hasPastPaidBooking = history.some((h) =>
-      ["paid", "entered", "completed"].includes(h.status)
-    );
+    const hasPastPaidBooking =
+      dbHasPastPaidBooking ??
+      history.some((h) => ["paid", "entered", "completed"].includes(h.status));
     return {
       lotId: activeBooking?.lotId,
       lotName: lot?.name,
@@ -50,7 +68,7 @@ function BookingVouchersInner() {
       paymentMethod,
       isFirstBooking: !hasPastPaidBooking,
     };
-  }, [activeBooking, vehicles, history, paymentMethod]);
+  }, [activeBooking, vehicles, history, dbHasPastPaidBooking, paymentMethod]);
 
   const evaluatedVouchers = useMemo(() => {
     return VOUCHERS.map((voucher) => ({
@@ -59,21 +77,47 @@ function BookingVouchersInner() {
     })).sort((a, b) => Number(b.eligible) - Number(a.eligible));
   }, [voucherCtx]);
 
-  const handleSelect = (voucher: Voucher, eligible: boolean, reason?: string) => {
+  const syncVoucherWithBackend = async (code: string | null): Promise<boolean> => {
+    if (!activeBooking?.backendId || !user?.token) return true;
+    setSubmitting(true);
+    try {
+      const res = await applyReservationVoucherApi(
+        activeBooking.backendId,
+        code,
+        paymentMethod,
+        user.token
+      );
+      if (!res?.success) {
+        addToast(res?.message || "Không thể áp dụng mã ưu đãi này", "error");
+        return false;
+      }
+      return true;
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSelect = async (voucher: Voucher, eligible: boolean, reason?: string) => {
+    if (submitting) return;
     if (!eligible) {
       if (reason) addToast(reason, "error");
       return;
     }
     if (appliedVoucherCode === voucher.code) {
+      const ok = await syncVoucherWithBackend(null);
+      if (!ok) return;
       clearVoucher();
     } else {
+      const ok = await syncVoucherWithBackend(voucher.code);
+      if (!ok) return;
       applyVoucher(voucher.code);
     }
     router.back();
   };
 
-  const handleApplyInput = (e: React.FormEvent) => {
+  const handleApplyInput = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     const trimmed = promoInput.trim().toUpperCase();
     if (!trimmed) {
       addToast("Vui lòng nhập mã ưu đãi", "error");
@@ -89,6 +133,8 @@ function BookingVouchersInner() {
       addToast(check.reason || "Đơn đặt chỗ chưa đủ điều kiện áp dụng mã này", "error");
       return;
     }
+    const ok = await syncVoucherWithBackend(matched.code);
+    if (!ok) return;
     applyVoucher(matched.code);
     router.back();
   };
@@ -206,7 +252,10 @@ function BookingVouchersInner() {
         {appliedVoucherCode && (
           <button
             type="button"
-            onClick={() => {
+            disabled={submitting}
+            onClick={async () => {
+              const ok = await syncVoucherWithBackend(null);
+              if (!ok) return;
               clearVoucher();
               router.back();
             }}
