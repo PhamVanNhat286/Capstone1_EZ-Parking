@@ -142,10 +142,13 @@ export function updateProfile(db: PartnerData, manager: Id, fullName: string, ph
 }
 export function consistencyWarnings(db: PartnerData, lotId: Id) {
   const warnings: string[] = [];
+  const nowMs = Date.now();
   for (const r of db.reservations.filter(r => r.parking_lot_id === lotId && ['holding', 'paid', 'entered'].includes(r.status))) {
     const s = db.slots.find(s => s.id === r.slot_id);
     const expected = r.status === 'entered' ? 'occupied' : 'holding';
-    if (!s || s.parking_lot_id !== lotId || s.status !== expected || !s.is_active) warnings.push(`Reservation #${r.id}: ${r.status} nhưng ô ${s?.code ?? r.slot_id} là ${s?.status ?? 'không tồn tại'} (cần ${expected}).`);
+    const isFutureNotStarted = r.status !== 'entered' && Number.isFinite(Date.parse(r.start_time)) && Date.parse(r.start_time) > nowMs;
+    const slotOk = s && s.parking_lot_id === lotId && s.is_active && (s.status === expected || (isFutureNotStarted && s.status === 'available'));
+    if (!slotOk) warnings.push(`Reservation #${r.id}: ${r.status} nhưng ô ${s?.code ?? r.slot_id} là ${s?.status ?? 'không tồn tại'} (cần ${expected}).`);
     if (r.status === 'entered' && !db.parking_sessions.some(s => s.reservation_id === r.id && s.status === 'active')) warnings.push(`Đặt chỗ #${r.id} đã vào bãi nhưng chưa có phiên đỗ đang mở.`);
   }
   // The layout counts slot.status; "Phiên đang đỗ" counts open parking sessions. Flag slots where the two disagree.

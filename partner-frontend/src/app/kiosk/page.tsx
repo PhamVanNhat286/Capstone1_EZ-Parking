@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
-import SqlPortal from "@/components/partner/SqlPortal";
+﻿import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Hệ thống EZ-Space" };
-export default function Page() { return <SqlPortal key="kiosk" view="kiosk" />; }
+export default function LegacyRedirectPage() {
+  redirect("/partner/gate_kiosk");
+}

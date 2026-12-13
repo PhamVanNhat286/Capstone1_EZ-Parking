@@ -102,9 +102,17 @@ function PaymentContent() {
         router.replace(`/payment/that-bai?provider=${fromQuery}&reason=declined`);
         return;
       }
-      // ONLY simulator success explicitly requested by the user. No bank payment is made.
+      // ONLY simulator success explicitly requested by the user.
       if (current?.backendId) {
-        void payDepositApi(current.backendId, fromQuery, user?.token);
+        void payDepositApi(current.backendId, fromQuery, user?.token).then((res) => {
+          if (!res?.success) {
+            router.replace(`/payment/that-bai?provider=${fromQuery}&reason=declined`);
+            return;
+          }
+          payDeposit(fromQuery);
+          router.replace(`/payment/thanh-cong?provider=${fromQuery}`);
+        });
+        return;
       }
       payDeposit(fromQuery);
       router.replace(`/payment/thanh-cong?provider=${fromQuery}`);
@@ -176,7 +184,7 @@ function GatewayScreen({ booking, vehicle, lot, depositAmount, provider, remaini
       <section className="rounded-2xl bg-slate-900 text-white p-4 space-y-3"><div className="flex items-center justify-between"><h3 className="font-extrabold text-sm">Bộ giả lập kiểm thử</h3><span className="text-[10px] px-2 py-1 rounded-full bg-white/15">DEMO MODE</span></div><p className="text-[11px] text-slate-300">Các nút bên dưới chỉ thay đổi trạng thái đặt chỗ trên trình duyệt, không tạo giao dịch tiền thật.</p><div className="grid grid-cols-2 gap-2"><button disabled={isExpired} onClick={() => confirmDemo("success")} className="bg-emerald-500 disabled:opacity-40 rounded-xl px-3 py-3 text-xs font-extrabold flex items-center justify-center gap-1"><Check size={16}/> Thành công</button><button disabled={isExpired} onClick={() => confirmDemo("fail")} className="bg-rose-500 disabled:opacity-40 rounded-xl px-3 py-3 text-xs font-extrabold flex items-center justify-center gap-1"><XCircle size={16}/> Thất bại</button></div><div className="grid grid-cols-2 gap-2"><button disabled={isExpired} onClick={() => confirmDemo("late")} className="border border-slate-600 rounded-xl px-2 py-2 text-xs font-bold disabled:opacity-40">Giả lập IPN đến muộn</button><button onClick={() => router.push(`/payment/that-bai?provider=${provider}&reason=expired`)} className="border border-slate-600 rounded-xl px-2 py-2 text-xs font-bold">Xem tình huống hết hạn</button></div></section>
       <button onClick={() => setAskCancel(true)} className="w-full py-3 text-xs text-slate-600 font-bold underline">Hủy giữ chỗ / Đổi ô đỗ</button>
     </div>
-    {askCancel && <div className="fixed inset-0 z-50 bg-slate-900/60 grid place-items-center p-5"><div className="bg-white rounded-3xl w-full max-w-sm p-5 space-y-4"><h3 className="font-extrabold text-lg">Hủy giữ chỗ?</h3><p className="text-sm text-slate-600">Nếu rời thanh toán, ô {booking.spotId} sẽ được nhả lại.</p><button onClick={() => setAskCancel(false)} className="w-full bg-blue-600 text-white rounded-xl py-3 font-bold">Tiếp tục thanh toán</button><button onClick={() => { releaseSpot(); router.replace(`/lots/${booking.lotId}`); }} className="w-full bg-slate-100 text-rose-700 rounded-xl py-3 font-bold">Hủy giữ chỗ</button></div></div>}
+    {askCancel && <div className="fixed inset-0 z-50 bg-slate-900/60 grid place-items-center p-5"><div className="bg-white rounded-3xl w-full max-w-sm p-5 space-y-4"><h3 className="font-extrabold text-lg">Hủy giữ chỗ?</h3><p className="text-sm text-slate-600">Nếu rời thanh toán, ô {booking.spotId} sẽ được nhả lại.</p><button onClick={() => setAskCancel(false)} className="w-full bg-blue-600 text-white rounded-xl py-3 font-bold">Tiếp tục thanh toán</button><button onClick={() => { if (booking.backendId) { void releaseSpotApi(booking.backendId, useStore.getState().user?.token); } releaseSpot(); router.replace(`/lots/${booking.lotId}`); }} className="w-full bg-slate-100 text-rose-700 rounded-xl py-3 font-bold">Hủy giữ chỗ</button></div></div>}
   </div>;
 }
 

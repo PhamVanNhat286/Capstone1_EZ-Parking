@@ -7,7 +7,11 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'Hệ thống EZ-Space',
   description:
-    'Hệ thống Quản trị Nền tảng EZ-Space Smart Parking (Node.js + Next.js + Tailwind CSS + PostgreSQL)'
+    'Hệ thống Quản trị Nền tảng EZ-Space Smart Parking (Node.js + Next.js + Tailwind CSS + PostgreSQL)',
+  icons: {
+    icon: '/logo.png',
+    apple: '/logo.png'
+  }
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

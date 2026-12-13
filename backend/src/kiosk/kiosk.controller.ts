@@ -1,8 +1,24 @@
 import { Request, Response } from "express";
+import type { PoolClient } from "pg";
 import { pool, query } from "../config/db";
 import { AuthRequest } from "../middlewares/auth.middleware";
-import { entryOpensAt, parkingCharge } from "../config/booking-policy";
-import { parkingFeeForHours } from "../config/parking-pricing";
+import { entryOpensAt } from "../config/booking-policy";
+import { loadPlatformConfig } from "../config/platform-config";
+import { calculateCheckoutSummary, finalizeCheckout } from "../payment/checkout";
+import { createOrReuseCheckoutBankAttempt, type CheckoutBankAttempt } from "../payment/bank";
+
+async function canManagerAccessLot(
+  db: Pick<PoolClient, "query">,
+  user: AuthRequest["user"],
+  lotId: number,
+): Promise<boolean> {
+  if (!user || user.role !== "manager") return true;
+  const check = await db.query(
+    "SELECT 1 FROM parking_lot_managers WHERE parking_lot_id = $1 AND manager_id = $2 LIMIT 1",
+    [lotId, Number(user.id)],
+  );
+  return Boolean(check.rowCount);
+}
 
 /**
  * Trích xuất ID đơn đặt chỗ từ chuỗi mã QR hoặc tham số đầu vào
@@ -69,13 +85,17 @@ export const scanIn = async (req: AuthRequest, res: Response): Promise<void> => 
         r.arrival_expires_at,
         r.deposit_amount,
         r.hourly_rate,
+        r.voucher_code,
+        r.discount_amount,
         r.start_time,
         r.expected_end_time,
         s.code AS slot_code,
         s.slot_type,
         s.status AS slot_status,
+        s.is_active AS slot_is_active,
         l.name AS lot_name,
         l.address AS lot_address,
+        l.status AS lot_status,
         v.license_plate,
         v.vehicle_name,
         v.vehicle_type,
@@ -103,6 +123,36 @@ export const scanIn = async (req: AuthRequest, res: Response): Promise<void> => 
 
     const r = resResult.rows[0];
 
+    if (!(await canManagerAccessLot(client, req.user, Number(r.parking_lot_id)))) {
+      await client.query("ROLLBACK");
+      res.status(403).json({
+        success: false,
+        code: "FORBIDDEN_LOT",
+        message: "Bạn không có quyền quét vé cho bãi đỗ xe này.",
+      });
+      return;
+    }
+
+    if (r.lot_status && r.lot_status !== "active") {
+      await client.query("ROLLBACK");
+      res.status(400).json({
+        success: false,
+        code: "LOT_INACTIVE",
+        message: "Bãi đỗ xe hiện đang tạm ngưng hoạt động.",
+      });
+      return;
+    }
+
+    if (r.slot_is_active === false || r.slot_status === "unavailable") {
+      await client.query("ROLLBACK");
+      res.status(409).json({
+        success: false,
+        code: "SLOT_UNAVAILABLE",
+        message: `Ô đỗ ${r.slot_code} hiện đang bảo trì hoặc không khả dụng.`,
+      });
+      return;
+    }
+
     // Kiểm tra đúng bãi xe trực cổng (nếu Kiosk gửi parking_lot_id lên)
     if (parking_lot_id && Number(r.parking_lot_id) !== Number(parking_lot_id)) {
       await client.query("ROLLBACK");
@@ -114,7 +164,7 @@ export const scanIn = async (req: AuthRequest, res: Response): Promise<void> => 
       return;
     }
 
-    // Kiểm tra trạng thái đơn đặt chỗ
+    // Kiểm tra trạng thái đơn đặt chỗ (allowlist: chỉ cho phép 'paid')
     if (r.status === "entered") {
       await client.query("ROLLBACK");
       res.status(400).json({
@@ -140,12 +190,12 @@ export const scanIn = async (req: AuthRequest, res: Response): Promise<void> => 
       return;
     }
 
-    if (r.status === "cancelled" || r.status === "forfeited") {
+    if (r.status === "cancelled" || r.status === "forfeited" || r.status === "refunded") {
       await client.query("ROLLBACK");
       res.status(400).json({
         success: false,
         code: "RESERVATION_EXPIRED_OR_CANCELLED",
-        message: `Đơn đặt chỗ này đã bị hủy hoặc hết hạn (Trạng thái: ${r.status}). Không thể vào bãi.`,
+        message: `Đơn đặt chỗ này đã bị hủy, hoàn cọc hoặc hết hạn (Trạng thái: ${r.status}). Không thể vào bãi.`,
       });
       return;
     }
@@ -156,6 +206,16 @@ export const scanIn = async (req: AuthRequest, res: Response): Promise<void> => 
         success: false,
         code: "UNPAID_DEPOSIT",
         message: "Khách hàng chưa thanh toán tiền cọc giữ chỗ. Vui lòng thanh toán cọc trước khi vào bãi.",
+      });
+      return;
+    }
+
+    if (r.status !== "paid") {
+      await client.query("ROLLBACK");
+      res.status(400).json({
+        success: false,
+        code: "INVALID_RESERVATION_STATUS",
+        message: `Vé không ở trạng thái hợp lệ để vào bãi (${r.status}).`,
       });
       return;
     }
@@ -250,7 +310,7 @@ export const scanIn = async (req: AuthRequest, res: Response): Promise<void> => 
       },
     });
   } catch (error) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     console.error("[Kiosk] Lỗi khi quét vé vào bãi:", error);
     res.status(500).json({
       success: false,
@@ -266,6 +326,13 @@ export const scanIn = async (req: AuthRequest, res: Response): Promise<void> => 
 // ============================================================
 export const scanOut = async (req: AuthRequest, res: Response): Promise<void> => {
   const client = await pool.connect();
+  let clientReleased = false;
+  const releaseClient = () => {
+    if (!clientReleased) {
+      clientReleased = true;
+      client.release();
+    }
+  };
   try {
     const { ticket_code, reservation_id, slot_code, parking_lot_id } = req.body;
     let resId = extractReservationId(reservation_id || ticket_code);
@@ -306,6 +373,8 @@ export const scanOut = async (req: AuthRequest, res: Response): Promise<void> =>
         r.status,
         r.deposit_amount,
         r.hourly_rate,
+        r.voucher_code,
+        r.discount_amount,
         r.start_time,
         r.expected_end_time,
         s.code AS slot_code,
@@ -337,6 +406,26 @@ export const scanOut = async (req: AuthRequest, res: Response): Promise<void> =>
 
     const r = resResult.rows[0];
 
+    if (parking_lot_id && Number(r.parking_lot_id) !== Number(parking_lot_id)) {
+      await client.query("ROLLBACK");
+      res.status(400).json({
+        success: false,
+        code: "WRONG_PARKING_LOT",
+        message: `Vé này thuộc "${r.lot_name}", không hợp lệ tại bãi hiện tại!`,
+      });
+      return;
+    }
+
+    if (!(await canManagerAccessLot(client, req.user, Number(r.parking_lot_id)))) {
+      await client.query("ROLLBACK");
+      res.status(403).json({
+        success: false,
+        code: "FORBIDDEN_LOT",
+        message: "Bạn không có quyền xác nhận ra bãi cho bãi đỗ xe này.",
+      });
+      return;
+    }
+
     if (r.status !== "entered") {
       await client.query("ROLLBACK");
       res.status(400).json({
@@ -346,118 +435,107 @@ export const scanOut = async (req: AuthRequest, res: Response): Promise<void> =>
       return;
     }
 
-    // ================= TÍNH TOÁN THỜI GIAN & CHI PHÍ =================
-    const checkInTime = new Date(r.check_in_at);
+    // ================= TÍNH TOÁN THỜI GIAN & CHI PHÍ (PHẠT MỖI 5 PHÚT QUÁ GIỜ) =================
+    const platformConfig = await loadPlatformConfig(client);
     const checkOutTime = new Date();
-    const diffMs = Math.max(0, checkOutTime.getTime() - checkInTime.getTime());
-    const totalMinutes = Math.max(1, Math.ceil(diffMs / (1000 * 60)));
-    
-    // Ra sớm vẫn trả đủ thời gian đã đặt; chỉ cộng giờ phát sinh sau giờ ra dự kiến.
-    const hourlyRate = Number(r.hourly_rate || 20000);
-    const charge = parkingCharge(new Date(r.start_time), new Date(r.expected_end_time), checkOutTime, hourlyRate);
-    const { bookedHours, overdueHours, billableHours } = charge;
-    const bookedFee = parkingFeeForHours(Number(r.parking_lot_id), new Date(r.start_time), bookedHours, hourlyRate);
-    const overdueFee = parkingFeeForHours(Number(r.parking_lot_id), new Date(r.expected_end_time), overdueHours, hourlyRate);
-    const totalParkingFee = bookedFee + overdueFee;
-    const depositPaid = Number(r.deposit_amount || 50000);
+    const summary = calculateCheckoutSummary(r, checkOutTime, platformConfig);
+    const confirmCash = req.body?.confirm_cash === true;
 
-    // Tính phần chênh lệch với tiền cọc đã trả
-    const diffAmount = totalParkingFee - depositPaid;
-    const additionalFee = Math.max(0, diffAmount);     // Cần thu thêm
-    const refundFee = Math.max(0, -diffAmount);        // Hoàn lại cho khách
+    // Nếu cần thu thêm tiền (do vượt tiền cọc / phát sinh phạt quá giờ) và bảo vệ chưa xác nhận thu tiền mặt ->
+    // trả connection DB trước khi gọi SePay API để không giữ pool connection qua lời gọi HTTP ngoài.
+    if (summary.additional_fee > 0 && !confirmCash) {
+      await client.query("COMMIT");
+      releaseClient();
+
+      let payment: CheckoutBankAttempt | null = null;
+      let qrError: string | undefined;
+      try {
+        payment = await createOrReuseCheckoutBankAttempt(summary);
+      } catch (err) {
+        console.warn("[Kiosk] Không tạo được QR SePay khi ra bãi:", err);
+        qrError = "Chưa kết nối được SePay API để sinh mã QR chuyển khoản. Có thể thanh toán qua Ví EZ-Space hoặc xác nhận thu tại cổng.";
+      }
+
+      res.json({
+        success: true,
+        payment_required: true,
+        message:
+          summary.overdue_fee > 0
+            ? `Xe quá giờ ${summary.overdue_minutes} phút (${summary.overdue_blocks} mốc ${summary.penalty_block_minutes}p, phạt ${summary.overdue_fee.toLocaleString("vi-VN")}đ). Cần thanh toán thêm ${summary.additional_fee.toLocaleString("vi-VN")}đ qua mã QR trước khi mở cổng.`
+            : `Cần thanh toán thêm ${summary.additional_fee.toLocaleString("vi-VN")}đ qua mã QR trước khi mở cổng.`,
+        data: {
+          ...summary,
+          status: "payment_required",
+          payment,
+          ...(qrError ? { qr_error: qrError } : {}),
+        },
+      });
+      return;
+    }
 
     const guardId = req.user?.id || 2;
-
-    // 1. Giải phóng ô đỗ về 'available' (Màu XANH trên sơ đồ 2D)
-    await client.query(`
-      UPDATE slots
-      SET status = 'available', updated_at = NOW()
-      WHERE id = $1;
-    `, [r.slot_id]);
-
-    // 2. Chuyển trạng thái reservation sang 'completed'
-    await client.query(`
-      UPDATE reservations
-      SET status = 'completed', total_amount = $1, updated_at = NOW()
-      WHERE id = $2;
-    `, [totalParkingFee, r.id]);
-
-    // 3. Cập nhật parking_sessions
-    if (r.session_id) {
-      await client.query(`
-        UPDATE parking_sessions
-        SET check_out_at = NOW(), checked_out_by = $1, final_amount = $2, status = 'completed', updated_at = NOW()
-        WHERE id = $3;
-      `, [guardId, totalParkingFee, r.session_id]);
-    }
-
-    // 4. Ghi nhận giao dịch thanh toán cuối nếu có thu thêm
-    if (additionalFee > 0) {
-      await client.query(`
-        INSERT INTO payments (reservation_id, provider, transaction_ref, payment_type, amount, status, paid_at)
-        VALUES ($1, 'card', $2, 'final', $3, 'success', NOW());
-      `, [r.id, `TX-FINAL-${r.id}-${Date.now()}`, additionalFee]);
-    }
+    await finalizeCheckout(client, r.id, {
+      totalParkingFee: summary.total_amount,
+      additionalFee: summary.additional_fee,
+      refundFee: summary.refund_fee,
+      overdueFee: summary.overdue_fee,
+      overdueMinutes: summary.overdue_minutes,
+      provider: "card",
+      transactionRef: `TX-FINAL-${r.id}-${Date.now()}`,
+      guardId,
+    });
 
     await client.query("COMMIT");
 
-    const hoursText = Math.floor(totalMinutes / 60);
-    const minsText = totalMinutes % 60;
-    const durationText = hoursText > 0 
-      ? `${hoursText} giờ ${minsText > 0 ? `${minsText} phút` : ""}`.trim()
-      : `${minsText} phút`;
-
     res.json({
       success: true,
-      message: "Xe đã rời bãi thành công. Ô đỗ đã được giải phóng!",
+      payment_required: false,
+      message:
+        summary.refund_fee > 0
+          ? `Xe đã rời bãi thành công! Đã hoàn ${summary.refund_fee.toLocaleString("vi-VN")}đ tiền cọc dư về Ví EZ-Space.`
+          : "Xe đã rời bãi thành công. Ô đỗ đã được giải phóng!",
       data: {
-        reservation_id: r.id,
-        slot_code: r.slot_code,
-        lot_name: r.lot_name,
-        vehicle_plate: r.license_plate,
-        vehicle_name: r.vehicle_name,
-        customer_name: r.customer_name,
-        check_in_at: checkInTime,
-        check_out_at: checkOutTime,
-        duration_minutes: totalMinutes,
-        duration_text: durationText,
-        billable_hours: billableHours,
-        booked_hours: bookedHours,
-        overdue_hours: overdueHours,
-        overdue_fee: overdueFee,
-        hourly_rate: hourlyRate,
-        deposit_amount: depositPaid,
-        total_amount: totalParkingFee,
-        additional_fee: additionalFee,
-        refund_fee: refundFee,
+        ...summary,
         status: "completed",
       },
     });
   } catch (error) {
-    await client.query("ROLLBACK");
+    if (!clientReleased) {
+      await client.query("ROLLBACK").catch(() => {});
+    }
     console.error("[Kiosk] Lỗi khi xử lý xe rời bãi:", error);
     res.status(500).json({
       success: false,
       message: "Lỗi máy chủ khi xử lý xe rời bãi.",
     });
   } finally {
-    client.release();
+    releaseClient();
   }
 };
 
 // ============================================================
 // 3. GET /api/kiosk/sessions - Danh sách xe đang trong bãi / chuẩn bị đến
 // ============================================================
-export const getActiveSessions = async (req: Request, res: Response): Promise<void> => {
+export const getActiveSessions = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { parking_lot_id, status } = req.query;
 
     let filterSql = "WHERE 1=1";
     const params: any[] = [];
 
-    if (parking_lot_id) {
-      params.push(parking_lot_id);
+    if (parking_lot_id !== undefined && String(parking_lot_id).trim() !== "") {
+      const parsedLotId = Number(parking_lot_id);
+      if (!Number.isSafeInteger(parsedLotId) || parsedLotId <= 0) {
+        res.status(400).json({ success: false, message: "parking_lot_id không hợp lệ." });
+        return;
+      }
+      params.push(parsedLotId);
       filterSql += ` AND r.parking_lot_id = $${params.length}`;
+    }
+
+    if (req.user?.role === "manager") {
+      params.push(Number(req.user.id));
+      filterSql += ` AND EXISTS (SELECT 1 FROM parking_lot_managers pm WHERE pm.parking_lot_id = r.parking_lot_id AND pm.manager_id = $${params.length})`;
     }
 
     if (status === "entered") {
@@ -517,9 +595,23 @@ export const getActiveSessions = async (req: Request, res: Response): Promise<vo
 // ============================================================
 // 4. GET /api/kiosk/stats - Thống kê nhanh tại trạm Kiosk
 // ============================================================
-export const getKioskStats = async (req: Request, res: Response): Promise<void> => {
+export const getKioskStats = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const lotId = req.query.parking_lot_id || 1;
+    const lotId = req.query.parking_lot_id !== undefined ? Number(req.query.parking_lot_id) : 1;
+    if (!Number.isSafeInteger(lotId) || lotId <= 0) {
+      res.status(400).json({ success: false, message: "parking_lot_id không hợp lệ." });
+      return;
+    }
+    if (req.user?.role === "manager") {
+      const check = await query(
+        "SELECT 1 FROM parking_lot_managers WHERE parking_lot_id = $1 AND manager_id = $2 LIMIT 1",
+        [lotId, Number(req.user.id)],
+      );
+      if (!check.rowCount) {
+        res.status(403).json({ success: false, message: "Bạn không có quyền xem thống kê bãi đỗ xe này." });
+        return;
+      }
+    }
 
     const sql = `
       SELECT 

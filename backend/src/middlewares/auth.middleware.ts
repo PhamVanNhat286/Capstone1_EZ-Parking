@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
+import { query } from "../config/db";
 
 export interface AuthUser {
   id: string | number;
@@ -29,8 +30,8 @@ export const authenticateToken = (
 
   const secret = process.env.JWT_SECRET || "ezspace_jwt_secret_capstone_2026";
 
-  jwt.verify(token, secret, (err, decoded) => {
-    if (err) {
+  jwt.verify(token, secret, async (err, decoded) => {
+    if (err || !decoded || typeof decoded !== "object") {
       res.status(403).json({
         success: false,
         message: "Phiên đăng nhập hết hạn hoặc token không hợp lệ",
@@ -38,8 +39,26 @@ export const authenticateToken = (
       return;
     }
 
-    req.user = decoded as AuthUser;
-    next();
+    const userPayload = decoded as AuthUser;
+    try {
+      const check = await query("SELECT status, role FROM users WHERE id = $1 LIMIT 1", [userPayload.id]);
+      const row = check.rows[0];
+      if (!row || row.status !== "active") {
+        res.status(403).json({
+          success: false,
+          message: "Tài khoản đã bị khóa hoặc tạm ngưng hoạt động.",
+        });
+        return;
+      }
+      req.user = { ...userPayload, role: row.role || userPayload.role };
+      next();
+    } catch (dbErr) {
+      console.error("[Auth] Không thể kiểm tra trạng thái tài khoản:", dbErr);
+      res.status(503).json({
+        success: false,
+        message: "Hệ thống đang bận, vui lòng thử lại sau.",
+      });
+    }
   });
 };
 

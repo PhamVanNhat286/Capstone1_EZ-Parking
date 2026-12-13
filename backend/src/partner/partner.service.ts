@@ -1,4 +1,7 @@
 import type { PoolClient } from 'pg';
+import { entryOpensAt } from '../config/booking-policy';
+import { loadPlatformConfig } from '../config/platform-config';
+import { calculateCheckoutSummary } from '../payment/checkout';
 
 export class PartnerError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -83,14 +86,13 @@ export async function loadSnapshot(client: PoolClient, managerId: string) {
     pricing_rules: pricing, reservations, payments, qr_tickets: tickets, parking_sessions: sessions,
     audit_logs: audit, manager_history: history,
   };
-  const cfgRow = (await client.query(
-    `SELECT new_value FROM audit_logs WHERE action='PLATFORM_SETTINGS_UPDATED' AND entity_type='platform_settings' AND entity_id=1 ORDER BY id DESC LIMIT 1`,
-  )).rows[0];
-  const rawCommission = Number(cfgRow?.new_value?.commission_rate);
-  const commissionRate = Number.isFinite(rawCommission) && rawCommission >= 1 && rawCommission <= 30
-    ? Math.round(rawCommission * 2) / 2
-    : 5;
-  return { manager_id: String(manager.id), synced_at: new Date().toISOString(), commission_rate: commissionRate, data: Object.fromEntries(Object.entries(data).map(([table, rows]) => [table, publicRows(rows)])) };
+  const platformConfig = await loadPlatformConfig(client);
+  return {
+    manager_id: String(manager.id),
+    synced_at: new Date().toISOString(),
+    commission_rate: platformConfig.commission_rate,
+    data: Object.fromEntries(Object.entries(data).map(([table, rows]) => [table, publicRows(rows)])),
+  };
 }
 
 const managerHistoryActions = new Set([
@@ -220,11 +222,23 @@ export async function cancelHolding(client: PoolClient, manager: string, reserva
   const slot = (await client.query('SELECT * FROM slots WHERE id=$1 FOR UPDATE', [lookup.slot_id])).rows[0];
   const before = (await client.query('SELECT * FROM reservations WHERE id=$1 FOR UPDATE', [reservationId])).rows[0];
   if (before.status !== 'holding') throw new PartnerError(409, 'Chỉ hủy giữ chỗ chưa thanh toán cọc.');
-  const other = await client.query("SELECT id FROM reservations WHERE slot_id=$1 AND id<>$2 AND status IN ('holding','paid','entered') LIMIT 1", [lookup.slot_id, reservationId]);
-  if (!slot || slot.status !== 'holding' || other.rowCount) throw new PartnerError(409, 'Trạng thái ô và đặt chỗ không nhất quán; cần kiểm tra trước khi hủy.');
+  const isFutureHold = before.start_time && new Date(before.start_time).getTime() > Date.now();
+  const otherNow = await client.query(
+    `SELECT id FROM reservations
+     WHERE slot_id=$1 AND id<>$2 AND status IN ('holding','paid','entered')
+       AND (status <> 'holding' OR hold_expires_at > NOW())
+       AND start_time <= NOW() AND expected_end_time > NOW()
+     LIMIT 1`,
+    [lookup.slot_id, reservationId],
+  );
+  if (!slot || (slot.status !== 'holding' && !(isFutureHold && slot.status === 'available'))) {
+    throw new PartnerError(409, 'Trạng thái ô và đặt chỗ không nhất quán; cần kiểm tra trước khi hủy.');
+  }
   const reason = text(input.reason, 255, 'Lý do hủy');
   const after = await write(client, 'reservations', { status: 'cancelled', cancelled_at: new Date(), cancel_reason: reason }, reservationId);
-  await write(client, 'slots', { status: 'available' }, slot.id);
+  if (slot.status === 'holding' && !otherNow.rowCount) {
+    await write(client, 'slots', { status: 'available' }, slot.id);
+  }
   await log(client, manager, before.parking_lot_id, 'reservation_cancelled', 'reservations', reservationId, before, after, reason);
   return reservationId;
 }
@@ -310,11 +324,25 @@ export async function kioskCheckIn(client: PoolClient, manager: string, input: a
   if (r.status === 'holding') throw new PartnerError(409, `Vé ${code} chưa thanh toán tiền cọc.`);
   if (r.status !== 'paid') throw new PartnerError(409, `Vé ${code} không còn hiệu lực để vào bãi.`);
   if (r.lot_status !== 'active') throw new PartnerError(409, 'Bãi đang không hoạt động.');
+  if (r.start_time && Date.now() < entryOpensAt(new Date(r.start_time)).getTime()) {
+    throw new PartnerError(409, `Vé ${code} chỉ được vào bãi từ 20 phút trước giờ đặt.`);
+  }
   if (r.arrival_expires_at && new Date(r.arrival_expires_at).getTime() < Date.now()) throw new PartnerError(409, `Vé ${code} đã quá hạn đến bãi.`);
   if (r.qr_status && r.qr_status !== 'active') throw new PartnerError(409, `Vé QR ${code} đã sử dụng hoặc hết hạn.`);
   if (r.session_id) throw new PartnerError(409, `Vé ${code} đã có phiên đỗ.`);
   const slot = (await client.query('SELECT * FROM slots WHERE id=$1 FOR UPDATE', [r.slot_id])).rows[0];
-  if (!slot || !slot.is_active || slot.status === 'occupied') throw new PartnerError(409, `Ô ${r.slot_code} không sẵn sàng nhận xe.`);
+  const previousReservation = await client.query(
+    `SELECT 1 FROM reservations other
+     WHERE other.slot_id=$1 AND other.id<>$2
+       AND other.status IN ('holding','paid','entered')
+       AND (other.status <> 'holding' OR other.hold_expires_at > NOW())
+       AND other.start_time <= NOW() AND other.expected_end_time > NOW()
+     LIMIT 1`,
+    [r.slot_id, r.id],
+  );
+  if (!slot || !slot.is_active || slot.status === 'occupied' || slot.status === 'unavailable' || previousReservation.rowCount) {
+    throw new PartnerError(409, `Ô ${r.slot_code} không sẵn sàng nhận xe.`);
+  }
   await write(client, 'reservations', { status: 'entered' }, r.id);
   await write(client, 'slots', { status: 'occupied' }, slot.id);
   await client.query("UPDATE qr_tickets SET status='used', used_at=NOW() WHERE reservation_id=$1", [r.id]);
@@ -327,19 +355,72 @@ export async function kioskCheckOut(client: PoolClient, manager: string, input: 
   const code = `EZ-${r.id}`;
   if (r.status !== 'entered' || r.session_status !== 'active') throw new PartnerError(409, `Vé ${code} không có phiên đang đỗ để ra bãi.`);
   const session = (await client.query('SELECT * FROM parking_sessions WHERE id=$1 FOR UPDATE', [r.session_id])).rows[0];
-  // Same rule as /api/kiosk/scan-out: round up to whole hours at the booked hourly rate.
-  const minutes = Math.max(1, Math.ceil((Date.now() - new Date(session.check_in_at ?? r.updated_at).getTime()) / 60000));
-  const total = Math.max(1, Math.ceil(minutes / 60)) * Number(r.hourly_rate);
+  const platformConfig = await loadPlatformConfig(client);
+  const checkOutTime = new Date();
+  const summary = calculateCheckoutSummary(
+    {
+      id: Number(r.id),
+      user_id: Number(r.user_id),
+      parking_lot_id: Number(r.parking_lot_id),
+      slot_id: Number(r.slot_id),
+      status: r.status,
+      deposit_amount: r.deposit_amount,
+      hourly_rate: r.hourly_rate,
+      voucher_code: r.voucher_code,
+      discount_amount: r.discount_amount,
+      start_time: r.start_time,
+      expected_end_time: r.expected_end_time,
+      slot_code: r.slot_code,
+      lot_name: r.lot_name,
+      license_plate: r.license_plate,
+      vehicle_name: null,
+      customer_name: r.customer_name,
+      session_id: Number(session.id),
+      check_in_at: session.check_in_at ?? r.updated_at,
+    },
+    checkOutTime,
+    platformConfig,
+  );
+  const total = summary.total_amount;
   const due = Math.max(0, total - Number(r.paid_total));
-  await write(client, 'slots', { status: 'available' }, r.slot_id);
+  await client.query(
+    `UPDATE slots SET status='available', updated_at=NOW()
+     WHERE id=$1 AND status='occupied' AND NOT EXISTS (
+       SELECT 1 FROM reservations other WHERE other.slot_id=$1 AND other.id<>$2 AND other.status='entered'
+     )`,
+    [r.slot_id, r.id],
+  );
   await write(client, 'reservations', { status: 'completed', total_amount: total }, r.id);
-  const after = await write(client, 'parking_sessions', { check_out_at: new Date(), checked_out_by: manager, final_amount: total, status: 'completed' }, session.id);
+  const after = await write(client, 'parking_sessions', { check_out_at: checkOutTime, checked_out_by: manager, final_amount: total, status: 'completed' }, session.id);
   if (due > 0) {
     await client.query(
-      "INSERT INTO payments(reservation_id,provider,transaction_ref,payment_type,amount,status,paid_at) VALUES($1,'card',$2,'final',$3,'success',NOW())",
-      [r.id, `TX-FINAL-${r.id}-${Date.now()}`, due],
+      `INSERT INTO payments(reservation_id,provider,transaction_ref,payment_type,amount,status,paid_at)
+       VALUES($1,'card',$2,'final',$3,'success',NOW())`,
+      [r.id, `GATE-FINAL-${r.id}-${Date.now()}`, due],
     );
   }
-  await log(client, manager, r.parking_lot_id, 'CHECK_OUT', 'parking_sessions', session.id, session, after, `Xác nhận ra bãi vé ${code} · ${minutes} phút · cần thu thêm ${due}đ`);
-  return { ...ticketView(await loadTicket(client, manager, { code: String(r.id) }, false)), duration_minutes: minutes, amount_due: due };
+  const overdueNote = summary.overdue_fee > 0
+    ? ` · quá giờ ${summary.overdue_minutes}p (phạt ${summary.overdue_fee.toLocaleString('vi-VN')}đ)`
+    : '';
+  await log(
+    client,
+    manager,
+    r.parking_lot_id,
+    'CHECK_OUT',
+    'parking_sessions',
+    session.id,
+    session,
+    after,
+    `Xác nhận ra bãi vé ${code} · ${summary.duration_minutes} phút${overdueNote} · thu thêm ${due}đ`,
+  );
+  return {
+    ...ticketView(await loadTicket(client, manager, { code: String(r.id) }, false)),
+    duration_minutes: summary.duration_minutes,
+    amount_due: due,
+    overdue_minutes: summary.overdue_minutes,
+    overdue_blocks: summary.overdue_blocks,
+    overdue_fee: summary.overdue_fee,
+    booked_fee: summary.booked_fee,
+    discount_amount: summary.discount_amount,
+  };
 }

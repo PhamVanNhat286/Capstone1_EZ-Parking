@@ -64,6 +64,8 @@ function HistoryContent() {
   const activeBooking = useStore((s) => s.activeBooking);
   const history = useStore((s) => s.history);
   const vehicles = useStore((s) => s.vehicles);
+  const setCompletedTripsCount = useStore((s) => s.setCompletedTripsCount);
+  const setActiveTicketsCount = useStore((s) => s.setActiveTicketsCount);
   const addToast = useStore((s) => s.addToast);
 
   // DB Reservations State
@@ -108,6 +110,14 @@ function HistoryContent() {
       if (res && res.success && Array.isArray(res.data)) {
         setDbReservations(res.data);
         setDbConnected(true);
+        if (historyFilter === "all" || historyFilter === "completed") {
+          setCompletedTripsCount(res.data.filter((r: any) => r.status === "completed").length);
+        }
+        if (historyFilter === "all") {
+          setActiveTicketsCount(
+            res.data.filter((r: any) => r.status === "paid" || r.status === "entered").length
+          );
+        }
       } else {
         setDbReservations([]);
         setDbConnected(false);
@@ -842,38 +852,48 @@ function HistoryContent() {
       {/* ================= FULLSCREEN QR MODAL ================= */}
       <AnimatePresence>
         {qrModalItem && (
-          <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex flex-col items-center justify-center p-6 text-white text-center">
-            <button
-              onClick={() => setQrModalItem(null)}
-              className="absolute top-10 right-6 w-10 h-10 rounded-full bg-white/20 flex items-center justify-center text-white hover:bg-white/30 transition"
+          <div
+            onClick={() => setQrModalItem(null)}
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-[430px] h-[100dvh] bg-slate-900/95 shadow-2xl flex flex-col items-center justify-center p-6 text-white text-center"
             >
-              <X size={20} />
-            </button>
+              <button
+                type="button"
+                aria-label="Đóng"
+                onClick={() => setQrModalItem(null)}
+                className="absolute top-5 right-5 w-10 h-10 rounded-full bg-white/20 flex items-center justify-center text-white hover:bg-white/30 transition"
+              >
+                <X size={20} />
+              </button>
 
-            <span className="text-xs uppercase font-bold tracking-widest text-blue-300 mb-1">
-              Mã QR Check-In
-            </span>
-            <h3 className="text-lg font-bold">{qrModalItem.lotName || "Bãi Hải Châu A"}</h3>
-            <p className="text-xs text-slate-300 mt-1 mb-6">
-              Đã tự động tăng độ sáng màn hình để máy quét barie dễ đọc
-            </p>
+              <span className="text-xs uppercase font-bold tracking-widest text-blue-300 mb-1">
+                Mã QR Check-In
+              </span>
+              <h3 className="text-lg font-bold">{qrModalItem.lotName || "Bãi Hải Châu A"}</h3>
+              <p className="text-xs text-slate-300 mt-1 mb-6">
+                Đã tự động tăng độ sáng màn hình để máy quét barie dễ đọc
+              </p>
 
-            {/* Giant QR Code Box */}
-            <div className="w-64 h-64 bg-white rounded-3xl p-4 shadow-2xl flex items-center justify-center border-4 border-blue-500">
-              <QRCodeSVG
-                value={`EZSPACE-TICKET:${qrModalItem.code}:${qrModalItem.spotId}`}
-                size={210}
-                level="H"
-                includeMargin={false}
-              />
+              {/* Giant QR Code Box */}
+              <div className="w-64 h-64 bg-white rounded-3xl p-4 shadow-2xl flex items-center justify-center border-4 border-blue-500">
+                <QRCodeSVG
+                  value={`EZSPACE-TICKET:${qrModalItem.code}:${qrModalItem.spotId}`}
+                  size={210}
+                  level="H"
+                  includeMargin={false}
+                />
+              </div>
+
+              <div className="mt-6 font-mono text-sm tracking-widest font-bold">
+                {qrModalItem.code}
+              </div>
+              <p className="text-xs text-slate-400 mt-1">
+                Ô {qrModalItem.spotId} • Biển số: {qrModalItem.plate}
+              </p>
             </div>
-
-            <div className="mt-6 font-mono text-sm tracking-widest font-bold">
-              {qrModalItem.code}
-            </div>
-            <p className="text-xs text-slate-400 mt-1">
-              Ô {qrModalItem.spotId} • Biển số: {qrModalItem.plate}
-            </p>
           </div>
         )}
       </AnimatePresence>

@@ -21,10 +21,18 @@ const optionsSql = `
     )
   ORDER BY s.code LIMIT 10`;
 
-const loadReservation = (client: { query: (sql: string, args: unknown[]) => Promise<{ rows: any[] }> }, id: number, userId: string | number) =>
-  client.query(`SELECT r.id, r.user_id, r.parking_lot_id, r.slot_id, r.start_time, r.expected_end_time,
+const loadReservation = (
+  client: { query: (sql: string, args: unknown[]) => Promise<{ rows: any[] }> },
+  id: number,
+  userId: string | number,
+  forUpdate = true,
+) =>
+  client.query(
+    `SELECT r.id, r.user_id, r.parking_lot_id, r.slot_id, r.start_time, r.expected_end_time,
     r.status, r.arrival_expires_at, r.deposit_amount, s.code AS slot_code, s.slot_type, s.status AS slot_status
-    FROM reservations r JOIN slots s ON s.id=r.slot_id WHERE r.id=$1 AND r.user_id=$2 FOR UPDATE OF r`, [id, Number(userId)]);
+    FROM reservations r JOIN slots s ON s.id=r.slot_id WHERE r.id=$1 AND r.user_id=$2${forUpdate ? " FOR UPDATE OF r, s" : ""}`,
+    [id, Number(userId)],
+  );
 
 const findOptions = (client: { query: (sql: string, args: unknown[]) => Promise<{ rows: any[] }> }, r: any) =>
   client.query(optionsSql, [r.parking_lot_id, r.slot_type, r.slot_id, r.start_time, r.expected_end_time]);
@@ -33,7 +41,7 @@ export const getRelocationOptions = async (req: AuthRequest, res: Response): Pro
   const id = reservationId(req);
   if (!id || !req.user?.id) { res.status(400).json({ success: false, message: "Vé không hợp lệ" }); return; }
   try {
-    const found = await loadReservation({ query }, id, req.user.id);
+    const found = await loadReservation({ query }, id, req.user.id, false);
     const r = found.rows[0];
     if (!r) { res.status(404).json({ success: false, message: "Không tìm thấy vé của bạn" }); return; }
     const needsMove = r.status === "paid" && r.slot_status === "occupied" && new Date(r.start_time).getTime() <= Date.now() && new Date(r.arrival_expires_at).getTime() > Date.now();
@@ -65,7 +73,7 @@ export const switchReservationSlot = async (req: AuthRequest, res: Response): Pr
     const slot = await client.query(`SELECT id, code, slot_type, status FROM slots
       WHERE id=$1 AND parking_lot_id=$2 AND is_active=TRUE FOR UPDATE`, [nextSlotId, r.parking_lot_id]);
     const chosen = slot.rows[0];
-    if (!chosen || chosen.id === r.slot_id || chosen.slot_type !== r.slot_type || chosen.status !== "available") {
+    if (!chosen || String(chosen.id) === String(r.slot_id) || chosen.slot_type !== r.slot_type || chosen.status !== "available") {
       await client.query("ROLLBACK"); res.status(409).json({ success: false, message: "Ô thay thế không còn phù hợp hoặc đã có xe" }); return;
     }
     const conflicts = await client.query(`SELECT 1 FROM reservations other WHERE other.slot_id=$1
@@ -77,6 +85,7 @@ export const switchReservationSlot = async (req: AuthRequest, res: Response): Pr
     if (conflicts.rows.length) {
       await client.query("ROLLBACK"); res.status(409).json({ success: false, message: "Ô thay thế vừa được người khác đặt" }); return;
     }
+    await client.query("UPDATE slots SET status='holding', updated_at=NOW() WHERE id=$1 AND status='available'", [nextSlotId]);
     await client.query("UPDATE reservations SET slot_id=$1, updated_at=NOW() WHERE id=$2", [nextSlotId, id]);
     await client.query(`INSERT INTO audit_logs (user_id, parking_lot_id, action, entity_type, entity_id, note)
       VALUES ($1,$2,'RELOCATE_OCCUPIED_SLOT','reservation',$3,$4)`,
@@ -84,7 +93,7 @@ export const switchReservationSlot = async (req: AuthRequest, res: Response): Pr
     await client.query("COMMIT");
     res.json({ success: true, data: { slot_id: nextSlotId, slot_code: chosen.code }, message: `Đã chuyển vé sang ô ${chosen.code}` });
   } catch (error) {
-    await client.query("ROLLBACK"); console.error("Relocation error:", error);
+    await client.query("ROLLBACK").catch(() => {}); console.error("Relocation error:", error);
     res.status(500).json({ success: false, message: "Không đổi được ô" });
   } finally { client.release(); }
 };
@@ -124,7 +133,7 @@ export const requestOccupiedSlotRefund = async (req: AuthRequest, res: Response)
     res.json({ success: true, data: { status: "refunded", refund_amount: amount, wallet_balance: walletBalance },
       message: "Đã hủy vé và hoàn cọc vào Ví EZ-Space." });
   } catch (error) {
-    await client.query("ROLLBACK"); console.error("Refund request error:", error);
+    await client.query("ROLLBACK").catch(() => {}); console.error("Refund request error:", error);
     res.status(500).json({ success: false, message: "Không gửi được yêu cầu hoàn cọc" });
   } finally { client.release(); }
 };

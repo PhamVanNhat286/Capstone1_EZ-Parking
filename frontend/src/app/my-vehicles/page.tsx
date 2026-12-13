@@ -38,13 +38,22 @@ export default function MyVehiclesPage() {
       getVehiclesApi(token)
         .then((res) => {
           if (res.success && Array.isArray(res.data)) {
+            const prevVehicles = useStore.getState().vehicles || [];
             setVehicles(
-              res.data.map((v: any) => ({
-                id: String(v.id),
-                name: v.vehicle_name || v.license_plate,
-                plate: v.license_plate,
-                type: v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan",
-              }))
+              res.data.map((v: any) => {
+                const idStr = String(v.id);
+                const existing = prevVehicles.find((pv) => pv.id === idStr);
+                const type: "Sedan" | "SUV" | "EV" =
+                  v.vehicle_type === "EV" ? "EV" : v.vehicle_type === "SUV" ? "SUV" : "Sedan";
+                return {
+                  id: idStr,
+                  name: v.vehicle_name || v.license_plate,
+                  plate: v.license_plate,
+                  type,
+                  evBodyType: type === "EV" ? existing?.evBodyType : undefined,
+                  isPrimary: Boolean(v.is_default),
+                };
+              })
             );
           }
         })
@@ -205,18 +214,6 @@ export default function MyVehiclesPage() {
             <p className="text-[10px] text-slate-400 font-medium">Tất cả phương tiện đã đăng ký</p>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            resetForm();
-            setSheet("add");
-          }}
-          className="w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center hover:bg-primary-dark active:scale-95 transition shadow-sm cursor-pointer"
-          title="Thêm xe mới"
-        >
-          <Plus size={16} />
-        </button>
       </header>
 
       {/* 3. MAIN VEHICLES LIST */}

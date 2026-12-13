@@ -10,6 +10,9 @@ export const getLots = async (req: Request, res: Response): Promise<void> => {
         SELECT
           s.id,
           s.parking_lot_id,
+          s.code,
+          s.row_index,
+          s.col_index,
           s.slot_type,
           CASE
             WHEN s.status = 'unavailable' THEN 'unavailable'
@@ -48,6 +51,19 @@ export const getLots = async (req: Request, res: Response): Promise<void> => {
         COUNT(CASE WHEN se.effective_status = 'available' AND se.slot_type = 'ev_charging' THEN 1 END) AS available_ev,
         COUNT(CASE WHEN se.effective_status = 'holding' THEN 1 END) AS holding,
         COUNT(CASE WHEN se.effective_status = 'occupied' THEN 1 END) AS occupied,
+        COALESCE(
+          (
+            SELECT json_agg(json_build_object('code', ps.code, 'status', ps.effective_status))
+            FROM (
+              SELECT se2.code, se2.effective_status
+              FROM slot_effective se2
+              WHERE se2.parking_lot_id = l.id
+              ORDER BY se2.row_index ASC, se2.col_index ASC, se2.id ASC
+              LIMIT 8
+            ) ps
+          ),
+          '[]'::json
+        ) AS preview_slots,
         COALESCE(p.hourly_rate, 20000) AS price
       FROM parking_lots l
       LEFT JOIN slot_effective se ON se.parking_lot_id = l.id
@@ -80,6 +96,7 @@ export const getLots = async (req: Request, res: Response): Promise<void> => {
       holding: Number(lot.holding),
       occupied: Number(lot.occupied),
       price: Number(lot.price),
+      preview_slots: Array.isArray(lot.preview_slots) ? lot.preview_slots : [],
     }));
 
     res.json({ success: true, data: formattedLots });
@@ -135,7 +152,8 @@ export const getLotSlots = async (req: AuthRequest, res: Response): Promise<void
     const sql = `
       SELECT 
         s.id, s.parking_lot_id, s.code, s.row_index, s.col_index, s.slot_type,
-        CASE WHEN s.status='occupied' OR EXISTS (
+        CASE WHEN s.status='unavailable' THEN 'unavailable'
+        WHEN s.status='occupied' OR EXISTS (
           SELECT 1 FROM reservations r
           WHERE r.slot_id=s.id AND r.status='entered'
         ) THEN 'occupied'

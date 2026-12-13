@@ -106,6 +106,12 @@ export default function PolicyPage() {
             <p>
               • Quá hạn đến trễ mà chưa check-in, hệ thống hủy lượt đặt và xử lý cọc theo quy định.
             </p>
+            <p>
+              • <strong className="text-rose-700 font-bold">Phí phạt đỗ xe quá giờ:</strong> Nếu xe rời bãi sau giờ hẹn kết thúc, hệ thống tính phạt <strong className="text-rose-700 font-bold">5.000₫ cho mỗi 5 phút quá giờ</strong> (làm tròn lên theo từng mốc 5 phút).
+            </p>
+            <p>
+              • Khi tổng tiền đỗ và phí phạt vượt tiền cọc đã đóng, hệ thống hiển thị <strong className="text-slate-900 font-bold">mã QR thanh toán</strong> (hoặc trừ Ví EZ-Space) để hoàn tất phần chênh lệch trước khi mở barie ra bãi.
+            </p>
           </div>
         </div>
 

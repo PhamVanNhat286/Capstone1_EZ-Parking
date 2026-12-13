@@ -26,6 +26,17 @@ export default function VNPayPage() {
   const [now, setNow] = useState(Date.now());
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
   useEffect(() => { void getPlatformConfigApi().then(setPlatformConfig); }, []);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const errCode = new URLSearchParams(window.location.search).get('error');
+    if (errCode === 'invalid-result') {
+      setError('Phản hồi từ cổng VNPay không hợp lệ hoặc chữ ký không khớp. Vui lòng thử lại.');
+    } else if (errCode === 'return-failed') {
+      setError('Không thể xác nhận kết quả thanh toán từ VNPay. Vui lòng thử lại.');
+    } else if (errCode) {
+      setError('Thanh toán VNPay chưa hoàn tất. Vui lòng thử lại.');
+    }
+  }, []);
   const depositAmount = booking?.depositAmount ?? platformConfig.deposit_amount;
 
   const fallbackLot = lots.find((lot) => lot.id === booking?.lotId) || lots[0];

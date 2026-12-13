@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   LogIn,
@@ -33,6 +33,7 @@ import {
 import { loginApi, registerApi, sendOtpApi, verifyOtpApi, checkExistsApi, resetPasswordApi } from "@/lib/api";
 import { setAuthCookies } from "@/lib/authCookies";
 import { consumeSessionExpiredFlag, SESSION_EXPIRED_MESSAGE } from "@/lib/session";
+import { readGpsState, requestBrowserGps } from "@/lib/gps";
 import { useStore } from "@/store";
 
 export default function AuthPage() {
@@ -124,12 +125,30 @@ export default function AuthPage() {
     }
   }, []);
 
+  // OTP Cooldown timer refs (dọn sạch khi unmount hoặc bấm gửi lại)
+  const otpTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const forgotTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (otpTimerRef.current) clearInterval(otpTimerRef.current);
+      if (forgotTimerRef.current) clearInterval(forgotTimerRef.current);
+    };
+  }, []);
+
   // OTP Cooldown timer
   const startCooldown = () => {
+    if (otpTimerRef.current) clearInterval(otpTimerRef.current);
     setOtpCooldown(60);
-    const interval = setInterval(() => {
+    otpTimerRef.current = setInterval(() => {
       setOtpCooldown((prev) => {
-        if (prev <= 1) { clearInterval(interval); return 0; }
+        if (prev <= 1) {
+          if (otpTimerRef.current) {
+            clearInterval(otpTimerRef.current);
+            otpTimerRef.current = null;
+          }
+          return 0;
+        }
         return prev - 1;
       });
     }, 1000);
@@ -273,28 +292,9 @@ export default function AuthPage() {
           // Set cookie cho Proxy đọc được (không cần httpOnly)
           setAuthCookies(res.data.token, res.data.user?.role || "customer");
 
-          // Kích hoạt hỏi quyền vị trí từ trình duyệt ngay trong thao tác đăng nhập
-          if ("geolocation" in navigator) {
-            navigator.geolocation.getCurrentPosition(
-              (pos) => {
-                try {
-                  const coordsStr = JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-                  sessionStorage.setItem("ez_gps_coords", coordsStr);
-                  sessionStorage.setItem("ez_gps_status", "active");
-                  localStorage.setItem("ez_gps_coords", coordsStr);
-                  localStorage.setItem("ez_gps_status", "active");
-                } catch { }
-              },
-              () => {
-                try {
-                  sessionStorage.setItem("ez_gps_status", "denied");
-                  sessionStorage.removeItem("ez_gps_coords");
-                  localStorage.setItem("ez_gps_status", "denied");
-                  localStorage.removeItem("ez_gps_coords");
-                } catch { }
-              },
-              { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
-            );
+          // Chỉ hỏi quyền vị trí lần đầu nếu người dùng chưa cài đặt trạng thái GPS
+          if (readGpsState().status === "unset") {
+            void requestBrowserGps({ timeout: 6000 });
           }
         }
         const userRole = res.data.user?.role || "customer";
@@ -307,15 +307,15 @@ export default function AuthPage() {
           }))
           : [];
         setStatus("success");
-        setSuccessMsg("Đăng nhập thành công! Đang chuyển hướng...");
+        setSuccessMsg("Đăng nhập thành công!");
         let redirectTo = "/explore";
         if (typeof window !== "undefined") {
           const from = new URLSearchParams(window.location.search).get("from");
-          if (from && from.startsWith("/") && !["/", "/explore", "/profile", "/login"].includes(from)) {
+          if (from && from.startsWith("/") && !from.startsWith("//") && !["/", "/explore", "/profile", "/login"].includes(from)) {
             redirectTo = from;
           }
         }
-        if (userRole === "admin" || userRole === "owner") {
+        if (userRole === "admin") {
           redirectTo = "/admin";
         }
         setTimeout(() => {
@@ -511,12 +511,12 @@ export default function AuthPage() {
       }
 
       setStatus("success");
-      setSuccessMsg("Đăng ký thành công! Đang chuyển hướng vào ứng dụng...");
+      setSuccessMsg("Đăng ký thành công!");
 
       setTimeout(() => {
         setStatus("idle");
-        router.push("/explore");
-      }, 1200);
+        router.replace("/explore");
+      }, 900);
     } catch {
       setStatus("idle");
       const netErrMsg = "Không thể kết nối đến máy chủ Backend khi đăng ký!";
@@ -549,10 +549,17 @@ export default function AuthPage() {
 
   // Forgot Password Cooldown timer
   const startForgotCooldown = () => {
+    if (forgotTimerRef.current) clearInterval(forgotTimerRef.current);
     setForgotCooldown(60);
-    const interval = setInterval(() => {
+    forgotTimerRef.current = setInterval(() => {
       setForgotCooldown((prev) => {
-        if (prev <= 1) { clearInterval(interval); return 0; }
+        if (prev <= 1) {
+          if (forgotTimerRef.current) {
+            clearInterval(forgotTimerRef.current);
+            forgotTimerRef.current = null;
+          }
+          return 0;
+        }
         return prev - 1;
       });
     }, 1000);
@@ -690,16 +697,11 @@ export default function AuthPage() {
         <div className="relative pt-3 px-6 shrink-0 flex items-center justify-between z-20">
           {/* Logo Badge */}
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 via-blue-500 to-sky-400 p-0.5 shadow-md shadow-blue-500/20 flex items-center justify-center">
-              <div
-                className={`w-full h-full rounded-[14px] flex items-center justify-center backdrop-blur-sm ${isDark ? "bg-navy-950/80" : "bg-white"
-                  }`}
-              >
-                <span className="font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-sky-500 text-xl tracking-tighter">
-                  P
-                </span>
-              </div>
-            </div>
+            <img
+              src="/logo.png"
+              alt="EZ-Space"
+              className="w-10 h-10 rounded-2xl object-cover shadow-md shadow-blue-500/20 shrink-0"
+            />
             <div>
               <div className="flex items-center gap-1">
                 <h1 className="font-bold text-lg tracking-tight bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 bg-clip-text text-transparent">
@@ -722,7 +724,7 @@ export default function AuthPage() {
 
         {/* HERO SECTION: INTERACTIVE 2D PARKING SIMULATION */}
         <div
-          className={`relative mx-6 mt-4 mb-3 shrink-0 rounded-2xl overflow-hidden border p-2 z-10 transition-all ${isDark
+          className={`relative mx-6 mt-7 mb-3 shrink-0 rounded-2xl overflow-hidden border p-2 z-10 transition-all ${isDark
             ? "border-slate-700/40 bg-slate-900/60 shadow-inner"
             : "border-slate-200/80 bg-white/90 shadow-sm backdrop-blur-md"
             }`}

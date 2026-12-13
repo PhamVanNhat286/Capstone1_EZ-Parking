@@ -23,7 +23,13 @@ export const initBankTables = async () => {
     ALTER TABLE bank_payment_attempts ADD COLUMN IF NOT EXISTS bank_bin VARCHAR(6);
     ALTER TABLE bank_payment_attempts ADD COLUMN IF NOT EXISTS bank_name VARCHAR(255);
     ALTER TABLE bank_payment_attempts ADD COLUMN IF NOT EXISTS account_name VARCHAR(255);
+    ALTER TABLE bank_payment_attempts ADD COLUMN IF NOT EXISTS purpose VARCHAR(16) NOT NULL DEFAULT 'deposit';
+    ALTER TABLE bank_payment_attempts ADD COLUMN IF NOT EXISTS checkout_total_vnd INTEGER;
+    ALTER TABLE bank_payment_attempts ADD COLUMN IF NOT EXISTS overdue_fee_vnd INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE bank_payment_attempts ADD COLUMN IF NOT EXISTS overdue_minutes INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE bank_payment_attempts ADD COLUMN IF NOT EXISTS overdue_blocks INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE bank_payment_attempts ALTER COLUMN sepay_transaction_id TYPE VARCHAR(64) USING sepay_transaction_id::VARCHAR(64);
     CREATE INDEX IF NOT EXISTS idx_bank_payment_booking ON bank_payment_attempts (booking_id);
+    CREATE INDEX IF NOT EXISTS idx_bank_payment_purpose ON bank_payment_attempts (booking_id, purpose, status);
   `);
 };

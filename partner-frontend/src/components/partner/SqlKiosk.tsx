@@ -16,6 +16,7 @@ export type KioskTicket = {
   qr_status: string | null; qr_expires_at: string | null; qr_used_at: string | null;
   session_id: string | null; session_status: string | null; check_in_at: string | null; check_out_at: string | null; final_amount: number | null;
   allowed_action: 'check_in' | 'check_out' | null; duration_minutes?: number; amount_due?: number;
+  overdue_minutes?: number; overdue_blocks?: number; overdue_fee?: number; booked_fee?: number; discount_amount?: number;
 };
 type Detector = { detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]> };
 
@@ -24,6 +25,7 @@ export default function SqlKiosk() {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const frame = useRef(0);
+  const mountedRef = useRef(true);
   const [scanning, setScanning] = useState(false);
   const [code, setCode] = useState('');
   const [ticket, setTicket] = useState<KioskTicket | null>(null);
@@ -37,7 +39,13 @@ export default function SqlKiosk() {
     stream.current = null;
     setScanning(false);
   };
-  useEffect(() => stopCamera, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopCamera();
+    };
+  }, []);
   useEffect(() => { setTicket(null); setSuccess(''); setError(''); }, [selectedId]);
 
   const lookup = async (value: string) => {
@@ -53,10 +61,16 @@ export default function SqlKiosk() {
     setError(''); setSuccess('');
     if (!navigator.mediaDevices?.getUserMedia) { setError('Trình duyệt không hỗ trợ camera. Hãy nhập mã vé thủ công.'); return; }
     try {
-      stream.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      const acquired = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      if (!mountedRef.current) {
+        acquired.getTracks().forEach(track => track.stop());
+        return;
+      }
+      stream.current = acquired;
     } catch { setError('Không mở được camera. Kiểm tra quyền truy cập camera hoặc nhập mã vé thủ công.'); return; }
     setScanning(true);
-    const element = video.current!;
+    const element = video.current;
+    if (!element) { stopCamera(); return; }
     element.srcObject = stream.current;
     await element.play().catch(() => {});
     const Native = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => Detector }).BarcodeDetector;
@@ -88,9 +102,12 @@ export default function SqlKiosk() {
     try {
       const result = await call<KioskTicket>(action === 'check_in' ? '/kiosk/check-in' : '/kiosk/check-out', { code: ticket.reservation_id, parking_lot_id: selectedId }, true);
       setTicket(result);
+      const overduePart = result.overdue_fee && result.overdue_fee > 0
+        ? ` · quá giờ ${result.overdue_minutes ?? 0}p (phạt ${money(result.overdue_fee)})`
+        : '';
       setSuccess(action === 'check_in'
         ? `Đã xác nhận vào bãi: ${result.code} · ô ${result.slot_code}.`
-        : `Đã xác nhận ra bãi: ${result.code} · ${result.duration_minutes ?? 0} phút · tổng ${money(result.final_amount ?? 0)}${result.amount_due ? ` · cần thu thêm ${money(result.amount_due)}` : ' · không phải thu thêm'}.`);
+        : `Đã xác nhận ra bãi: ${result.code} · ${result.duration_minutes ?? 0} phút${overduePart} · tổng ${money(result.final_amount ?? 0)}${result.amount_due ? ` · đã thu thêm ${money(result.amount_due)}` : ' · không phải thu thêm'}.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không xác nhận được.'); }
   };
 

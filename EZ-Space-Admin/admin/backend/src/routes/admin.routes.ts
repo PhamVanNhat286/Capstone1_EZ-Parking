@@ -112,7 +112,7 @@ function handleAdminRoute(handler: RouteHandler) {
 
 async function requireAdminSession(res: Response, ses: SessionState): Promise<number | null> {
   if (!ses.userId) {
-    sendJson(res, 401, { error: 'Vui lòng đăng nhập tài khoản Quản trị viên.' });
+    sendJson(res, 401, { error: 'Vui lòng đăng nhập tài khoản Quản trị viên.', csrf: ses.csrf });
     return null;
   }
   try {
@@ -120,7 +120,7 @@ async function requireAdminSession(res: Response, ses: SessionState): Promise<nu
     return admin.id;
   } catch {
     delete ses.userId;
-    sendJson(res, 401, { error: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.' });
+    sendJson(res, 401, { error: 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', csrf: ses.csrf });
     return null;
   }
 }

@@ -45,9 +45,13 @@ export async function confirmDeposit(
       new Date(reservation.hold_expires_at).getTime() <= Date.now() ||
       Number(reservation.deposit_amount) !== amount) return 'late';
 
+  const standardDeadline = arrivalDeadline(new Date(reservation.start_time), arrivalMinutes);
+  const effectiveDeadline = new Date(
+    Math.max(standardDeadline.getTime(), Date.now() + arrivalMinutes * 60_000),
+  );
   await client.query(
     "UPDATE reservations SET status='paid', arrival_expires_at=$2, updated_at=NOW() WHERE id=$1",
-    [reservationId, arrivalDeadline(new Date(reservation.start_time), arrivalMinutes)],
+    [reservationId, effectiveDeadline],
   );
   await client.query(
     "INSERT INTO payments (reservation_id, provider, transaction_ref, payment_type, amount, status, paid_at) VALUES ($1,$2,$3,'deposit',$4,'success',NOW())",
