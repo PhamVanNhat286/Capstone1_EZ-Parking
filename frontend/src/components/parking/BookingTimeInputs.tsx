@@ -87,11 +87,6 @@ export default function BookingTimeInputs({ startTime, endTime, onStartChange, o
             textField: { size: "small", fullWidth: true, error: false, slotProps: { input: { readOnly: true } } },
           }}
         />
-        <p className="text-[11px] text-slate-500">
-          Chọn ngày và giờ ra. Phút được khóa theo giờ vào
-          {start ? ` (${String(start.getMinutes()).padStart(2, "0")})` : ""}.
-          {hours !== null ? ` Thời lượng: ${hours} giờ.` : ""}
-        </p>
       </div>
     </LocalizationProvider>
   );
