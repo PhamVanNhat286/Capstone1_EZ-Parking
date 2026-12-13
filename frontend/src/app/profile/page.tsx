@@ -871,11 +871,21 @@ export default function ProfilePage() {
 
           {/* 4.2 Mục "XE CỦA TÔI" (FR-02) */}
           <section>
-            <div className="mb-2.5">
+            <div className="mb-2.5 flex items-center justify-between">
               <h2 className="text-[15px] font-bold text-slate-900 flex items-center space-x-1.5">
                 <Car className="w-4 h-4 text-primary" />
                 <span>Xe của tôi</span>
               </h2>
+              {vehicles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsAddVehicleOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-50 text-primary border border-blue-200/80 text-xs font-bold hover:bg-blue-100/70 active:scale-95 transition-all cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Thêm xe</span>
+                </button>
+              )}
             </div>
 
             {/* Danh sách xe xếp dọc (Vertical Stack) hoặc Empty State */}
