@@ -28,7 +28,9 @@ const money = (n: number) => Math.round(n).toLocaleString("vi-VN") + "đ";
 function normalizeSlot(s: any): SpotView {
   const type: Kind = s.type === "ev" || s.type === "suv" ? s.type : "sedan";
   const status: Status = s.status === "available" || s.status === "empty" ? "empty"
-    : s.status === "occupied" || s.status === "holding" ? s.status : "disabled";
+    : s.status === "occupied" ? "occupied"
+    : s.status === "holding" || s.status === "held" ? "holding"
+    : "disabled";
   return {
     id: String(s.id), dbId: s.dbId, type, status,
     rowIndex: s.rowIndex, colIndex: s.colIndex, nearExit: !!s.isElevator,

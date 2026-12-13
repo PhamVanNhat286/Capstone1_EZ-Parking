@@ -105,7 +105,7 @@ export async function getLotSlotsApi(lotId: string, token?: string) {
         s.status === "available"
           ? "empty"
           : s.status === "holding"
-            ? "held"
+            ? "holding"
             : s.status === "unavailable"
               ? "disabled"
               : s.status,
