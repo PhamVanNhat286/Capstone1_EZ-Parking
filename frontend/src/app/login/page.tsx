@@ -693,8 +693,10 @@ export default function AuthPage() {
             }`}
         ></div>
 
+        <div className="flex-1 flex flex-col">
+          <div className="my-auto w-full flex flex-col py-4">
         {/* APP HEADER */}
-        <div className="relative pt-3 px-6 shrink-0 flex items-center justify-between z-20">
+        <div className="relative pt-1 px-6 shrink-0 flex items-center justify-between z-20">
           {/* Logo Badge */}
           <div className="flex items-center gap-2.5">
             <img
@@ -872,7 +874,7 @@ export default function AuthPage() {
 
 
         {/* MAIN SCROLLABLE FORM CONTAINER */}
-        <div className="flex-1 px-6 pb-6 pt-4 z-20 flex flex-col">
+        <div className="px-6 pb-2 pt-4 z-20 flex flex-col">
           {/* STATUS TOAST NOTIFICATION */}
           {status === "success" && (
             <div
@@ -905,7 +907,7 @@ export default function AuthPage() {
 
           {/* ==================== VIEW 1: LOGIN ==================== */}
           {view === "login" && (
-            <div className="flex-1 flex flex-col animate-fade-slide">
+            <div className="flex flex-col animate-fade-slide">
               {/* Header text */}
               <div className="mb-6">
                 <h2
@@ -2182,6 +2184,8 @@ export default function AuthPage() {
               )}
             </div>
           )}
+        </div>
+          </div>
         </div>
 
         {/* PHONE BOTTOM INDICATOR BAR */}

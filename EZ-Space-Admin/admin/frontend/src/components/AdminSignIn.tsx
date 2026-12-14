@@ -23,6 +23,7 @@ const PARTNER_ORIGIN =
 export function AdminSignIn({ onAdminSuccess, initialMessage = '' }: AdminSignInProps) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   async function handleSubmit(ev: FormEvent<HTMLFormElement>) {
     ev.preventDefault();
@@ -91,14 +92,36 @@ export function AdminSignIn({ onAdminSuccess, initialMessage = '' }: AdminSignIn
           </label>
           <label className="grid gap-2 text-xs font-semibold text-[#53627b]">
             Mật khẩu
-            <input
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              placeholder="Nhập mật khẩu"
-              className="w-full rounded-[9px] border border-[#d4dfed] bg-white p-3 text-[13px] text-[#172f50] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#93c5fd]"
-            />
+            <span className="relative flex items-center">
+              <input
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                required
+                placeholder="Nhập mật khẩu"
+                className="w-full rounded-[9px] border border-[#d4dfed] bg-white p-3 pr-11 text-[13px] text-[#172f50] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#93c5fd]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(v => !v)}
+                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                className="absolute right-2 grid h-8 w-8 place-items-center rounded-md text-slate-500 transition hover:text-[#172f50]"
+              >
+                {showPassword ? (
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49" />
+                    <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" />
+                    <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" />
+                    <path d="m2 2 20 20" />
+                  </svg>
+                ) : (
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                )}
+              </button>
+            </span>
           </label>
           {error || initialMessage ? (
             <p
