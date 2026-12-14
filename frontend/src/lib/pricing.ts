@@ -121,6 +121,40 @@ const LOT_CONFIGS: Record<string, LotPricingConfig> = {
   },
 };
 
+const VN_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Ho_Chi_Minh",
+  hour: "2-digit",
+  weekday: "short",
+  hourCycle: "h23",
+});
+
+const WEEKDAY_TO_INDEX: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+function getVietnamHourAndDay(date: Date = new Date()): { hour: number; dayOfWeek: number } {
+  try {
+    const parts = VN_TIME_FORMATTER.formatToParts(date);
+    const hourStr = parts.find((p) => p.type === "hour")?.value;
+    const weekdayStr = parts.find((p) => p.type === "weekday")?.value;
+    const hour = hourStr !== undefined ? Number(hourStr) % 24 : date.getHours();
+    const dayOfWeek =
+      weekdayStr && weekdayStr in WEEKDAY_TO_INDEX ? WEEKDAY_TO_INDEX[weekdayStr] : date.getDay();
+    return {
+      hour: Number.isFinite(hour) ? hour : date.getHours(),
+      dayOfWeek,
+    };
+  } catch {
+    return { hour: date.getHours(), dayOfWeek: date.getDay() };
+  }
+}
+
 /**
  * Lấy đơn giá của 1 giờ cụ thể (hour: 0..23) cho 1 bãi xe
  */
@@ -128,7 +162,7 @@ export function getRateForHour(
   lotId: string,
   hour: number,
   fallbackBasePrice: number = 15000,
-  dayOfWeek: number = new Date().getDay()
+  dayOfWeek: number = getVietnamHourAndDay().dayOfWeek
 ): HourlyRateResult {
   const normId = String(lotId).toLowerCase();
   const config = LOT_CONFIGS[normId] || {
@@ -195,9 +229,10 @@ export function calculateDetailedFee(
   const safeHours = Math.max(1, Math.ceil(Number.isFinite(billableHours) ? billableHours : 1));
   const bookingDate = /^\d{1,2}:\d{2}$/.test(startTimeStr) ? null : new Date(startTimeStr);
   const effectiveDate = bookingDate && Number.isFinite(bookingDate.getTime()) ? bookingDate : referenceDate;
+  const vnRef = getVietnamHourAndDay(effectiveDate);
   const startHour = /^\d{1,2}:\d{2}$/.test(startTimeStr)
     ? Number(startTimeStr.split(":")[0])
-    : effectiveDate.getHours();
+    : vnRef.hour;
 
   const breakdown: HourBreakdown[] = [];
   let totalFee = 0;
@@ -207,7 +242,7 @@ export function calculateDetailedFee(
     const curHour = (startHour + i) % 24;
     // Tính ngày trong tuần (nếu vắt qua ngày hôm sau)
     const dayOffset = Math.floor((startHour + i) / 24);
-    const dayOfWeek = (effectiveDate.getDay() + dayOffset) % 7;
+    const dayOfWeek = (vnRef.dayOfWeek + dayOffset) % 7;
 
     const hourRateInfo = getRateForHour(lotId, curHour, fallbackBasePrice, dayOfWeek);
     totalFee += hourRateInfo.rate;
@@ -257,6 +292,6 @@ export function calculateDetailedFee(
  * Lấy thông tin giá tức thời tại thời điểm hiện tại (Dùng cho Card bãi xe ở Trang chủ)
  */
 export function getCurrentLotRate(lotId: string, fallbackBasePrice: number = 15000): HourlyRateResult {
-  const now = new Date();
-  return getRateForHour(lotId, now.getHours(), fallbackBasePrice, now.getDay());
+  const { hour, dayOfWeek } = getVietnamHourAndDay(new Date());
+  return getRateForHour(lotId, hour, fallbackBasePrice, dayOfWeek);
 }

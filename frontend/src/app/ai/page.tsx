@@ -31,6 +31,7 @@ import { clsx } from "clsx";
 import { useStore, AIMessage, getUserChatKey } from "@/store";
 import { GPS_CHANGE_EVENT, readGpsState, requestBrowserGps, setGpsDenied as markGpsDenied, setGpsOff } from "@/lib/gps";
 import { lots, Lot } from "@/lib/mock/lots";
+import { getCurrentLotRate } from "@/lib/pricing";
 import {
   DEFAULT_PLATFORM_CONFIG,
   getLotsApi,
@@ -836,7 +837,7 @@ function AIContent() {
                                       </p>
                                     </div>
                                     <span className="text-[13px] font-extrabold text-blue-600">
-                                      {lot.price.toLocaleString("vi-VN")}đ
+                                      {getCurrentLotRate(lot.id, lot.price).rate.toLocaleString("vi-VN")}đ
                                       <span className="text-[10px] font-normal text-slate-400">/h</span>
                                     </span>
                                   </div>
