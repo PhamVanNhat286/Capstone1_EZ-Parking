@@ -17,6 +17,11 @@
   body {
     @apply bg-slate-50 text-slate-900;
   }
+
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none;
+  }
 }
 
 @layer utilities {

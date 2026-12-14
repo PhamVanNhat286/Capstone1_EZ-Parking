@@ -19,6 +19,11 @@
   ::-webkit-scrollbar-thumb {
     @apply rounded-full bg-slate-300;
   }
+
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none;
+  }
 }
 
 @layer components {
