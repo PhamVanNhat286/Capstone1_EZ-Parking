@@ -16,7 +16,7 @@ export default function DynamicIsland({ className }: DynamicIslandProps) {
   return (
     <div
       className={clsx(
-        "w-full pt-3 pb-1.5 flex items-center justify-center bg-white/95 backdrop-blur-md shrink-0 z-50 select-none pointer-events-none",
+        "w-full pt-3 pb-2.5 flex items-center justify-center bg-white/95 backdrop-blur-md border-b border-slate-200/80 shrink-0 z-50 select-none pointer-events-none",
         className
       )}
     >

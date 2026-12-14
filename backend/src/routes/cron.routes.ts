@@ -1,8 +1,22 @@
 import { Router, Request, Response } from "express";
 import { executeCleanup, getWorkerStatus } from "../services/expiration.worker";
 import { query } from "../config/db";
+import { authenticateToken, type AuthRequest } from "../middlewares/auth.middleware";
 
 const router = Router();
+
+// Khóa toàn bộ API Cron & mô phỏng hết hạn: chỉ cho phép tài khoản quản trị viên (admin)
+router.use(authenticateToken);
+router.use((req: AuthRequest, res: Response, next) => {
+  if (req.user?.role !== "admin") {
+    res.status(403).json({
+      success: false,
+      message: "Chỉ quản trị viên (admin) mới có quyền truy cập tác vụ hệ thống và mô phỏng hết hạn.",
+    });
+    return;
+  }
+  next();
+});
 
 // 1. GET /api/cron/status - Kiểm tra trạng thái hoạt động của bộ quét ngầm
 router.get("/status", (req: Request, res: Response) => {

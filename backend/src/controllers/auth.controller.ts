@@ -1,7 +1,8 @@
 import { Request, Response } from "express";
+import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { query } from "../config/db";
+import { pool, query } from "../config/db";
 import { AuthRequest } from "../middlewares/auth.middleware";
 import { sendOtpEmail } from "../services/email.service";
 
@@ -10,7 +11,8 @@ const JWT_SECRET = process.env.JWT_SECRET || "ezspace_jwt_secret_capstone_2026";
 // POST /api/auth/register - Đăng ký tài khoản mới
 export const register = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { full_name, email, phone, password, role = "customer", license_plate, vehicle_type, vehicle_name, vehicles } = req.body;
+    const { full_name, email, phone, password, license_plate, vehicle_type, vehicle_name, vehicles } = req.body;
+    const role = "customer"; // Luôn khóa role khách hàng khi tự đăng ký công khai
 
     if (!full_name || !email || !password) {
       res.status(400).json({
@@ -20,10 +22,10 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    if (password.length < 8) {
+    if (password.length < 8 || !/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
       res.status(400).json({
         success: false,
-        message: "Mật khẩu phải có ít nhất 8 ký tự",
+        message: "Mật khẩu phải có ít nhất 8 ký tự, bao gồm cả chữ và số",
       });
       return;
     }
@@ -54,6 +56,25 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       }
     }
 
+    const vehiclesToInsert: Array<{ license_plate: string; vehicle_name?: string; vehicle_type?: string }> =
+      Array.isArray(vehicles) && vehicles.length > 0
+        ? vehicles
+        : (license_plate && String(license_plate).trim() ? [{ license_plate, vehicle_name, vehicle_type }] : []);
+    const plates = vehiclesToInsert
+      .filter((v) => v?.license_plate && String(v.license_plate).trim())
+      .map((v) => String(v.license_plate).trim().toUpperCase());
+    if (new Set(plates).size !== plates.length) {
+      res.status(400).json({ success: false, message: "Có biển số xe bị nhập trùng." });
+      return;
+    }
+    if (plates.length) {
+      const linkedVehicle = await query("SELECT license_plate FROM vehicles WHERE license_plate = ANY($1::text[]) LIMIT 1", [plates]);
+      if (linkedVehicle.rows.length) {
+        res.status(409).json({ success: false, message: `Biển số ${linkedVehicle.rows[0].license_plate} đã thuộc tài khoản khác.` });
+        return;
+      }
+    }
+
     // Băm mật khẩu bằng bcrypt
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(password, salt);
@@ -64,46 +85,48 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       VALUES ($1, $2, $3, $4, $5, 'active')
       RETURNING id, full_name, email, phone, role, status, avatar_url, created_at;
     `;
-    const result = await query(insertSql, [cleanName, cleanEmail, cleanPhone, passwordHash, role]);
-    const newUser = result.rows[0];
+    const client = await pool.connect();
+    let newUser: any;
+    const initialVehicles: any[] = [];
+    try {
+      await client.query("BEGIN");
+      const result = await client.query(insertSql, [cleanName, cleanEmail, cleanPhone, passwordHash, role]);
+      newUser = result.rows[0];
 
-    // Tạo token JWT
+      // Một tài khoản có thể đăng ký nhiều xe; không thay đổi chủ sở hữu xe đã tồn tại.
+      for (let i = 0; i < vehiclesToInsert.length; i++) {
+        const v = vehiclesToInsert[i];
+        if (!v?.license_plate || !String(v.license_plate).trim()) continue;
+        const vPlate = String(v.license_plate).trim().toUpperCase();
+        const vType = v.vehicle_type === "SUV" || v.vehicle_type === "EV" ? v.vehicle_type : "Sedan";
+        const vName = v.vehicle_name && String(v.vehicle_name).trim()
+          ? String(v.vehicle_name).trim()
+          : (vType === "SUV" ? "SUV gầm cao" : vType === "EV" ? "Xe điện" : "Sedan cá nhân");
+        const vRes = await client.query(
+          `INSERT INTO vehicles (user_id, license_plate, vehicle_name, vehicle_type, is_default)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING id, license_plate, vehicle_name, vehicle_type, is_default, created_at;`,
+          [newUser.id, vPlate, vName, vType, i === 0]
+        );
+        initialVehicles.push(vRes.rows[0]);
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      if ((error as { code?: string }).code === "23505") {
+        res.status(409).json({ success: false, message: "Email, số điện thoại hoặc biển số đã được đăng ký. Vui lòng kiểm tra lại." });
+        return;
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+
     const token = jwt.sign(
-      { id: Number(newUser.id), email: newUser.email, role: newUser.role },
+      { id: String(newUser.id), email: newUser.email, role: newUser.role },
       JWT_SECRET,
       { expiresIn: "7d" }
     );
-
-    // Nếu người dùng cung cấp thông tin xe khi đăng ký, lưu trực tiếp vào bảng vehicles (hỗ trợ nhiều xe)
-    let initialVehicles: any[] = [];
-    const vehiclesToInsert: Array<{ license_plate: string; vehicle_name?: string; vehicle_type?: string }> =
-      Array.isArray(vehicles) && vehicles.length > 0
-        ? vehicles
-        : (license_plate && String(license_plate).trim() ? [{ license_plate, vehicle_name, vehicle_type }] : []);
-
-    for (let i = 0; i < vehiclesToInsert.length; i++) {
-      const v = vehiclesToInsert[i];
-      if (!v || !v.license_plate || !String(v.license_plate).trim()) continue;
-      const vPlate = String(v.license_plate).trim().toUpperCase();
-      const vType = v.vehicle_type === "SUV" || v.vehicle_type === "EV" ? v.vehicle_type : "Sedan";
-      const vName = v.vehicle_name && String(v.vehicle_name).trim()
-        ? String(v.vehicle_name).trim()
-        : (vType === "SUV" ? "SUV gầm cao" : vType === "EV" ? "Xe điện" : "Sedan cá nhân");
-      const isDefault = i === 0;
-
-      try {
-        const vRes = await query(
-          `INSERT INTO vehicles (user_id, license_plate, vehicle_name, vehicle_type, is_default)
-           VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (license_plate) DO UPDATE SET user_id = $1, vehicle_name = $3, vehicle_type = $4, is_default = $5
-           RETURNING id, license_plate, vehicle_name, vehicle_type, is_default, created_at;`,
-          [newUser.id, vPlate, vName, vType, isDefault]
-        );
-        if (vRes.rows[0]) initialVehicles.push(vRes.rows[0]);
-      } catch (vErr) {
-        console.warn("Không thể liên kết xe trong lúc đăng ký:", vErr);
-      }
-    }
 
     res.status(201).json({
       success: true,
@@ -165,15 +188,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     }
 
     // So sánh mật khẩu băm
-    let isMatch = await bcrypt.compare(password, user.password_hash);
-    if (!isMatch) {
-      if (
-        (user.password_hash === "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy" && (password === "password123" || password === "123456")) ||
-        (password === "123456" && (user.phone === "0935313826" || user.email === "baycho@yopmailo.com"))
-      ) {
-        isMatch = true;
-      }
-    }
+    const isMatch = await bcrypt.compare(password, user.password_hash);
     if (!isMatch) {
       res.status(401).json({
         success: false,
@@ -184,7 +199,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 
     // Tạo token JWT (hạn 7 ngày)
     const token = jwt.sign(
-      { id: Number(user.id), email: user.email, role: user.role },
+      { id: String(user.id), email: user.email, role: user.role },
       JWT_SECRET,
       { expiresIn: "7d" }
     );
@@ -234,7 +249,7 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
 
     // Lấy thông tin người dùng
     const userSql = `
-      SELECT id, full_name, email, phone, role, status, avatar_url, created_at, updated_at
+      SELECT id, full_name, email, phone, role, status, avatar_url, COALESCE(wallet_balance, 0) AS wallet_balance, created_at, updated_at
       FROM users
       WHERE id = $1;
     `;
@@ -289,9 +304,17 @@ export const updateProfile = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    const cleanName = full_name !== undefined ? full_name.trim() : null;
-    const cleanEmail = email !== undefined ? email.trim().toLowerCase() : null;
-    const cleanPhone = phone !== undefined ? phone.trim().replace(/\s+/g, "") : null;
+    const cleanName = full_name !== undefined ? String(full_name).trim() || null : null;
+    const cleanEmail = email !== undefined ? String(email).trim().toLowerCase() || null : null;
+    const cleanPhone = phone !== undefined ? String(phone).trim().replace(/\s+/g, "") || null : null;
+    if (full_name !== undefined && !cleanName) {
+      res.status(400).json({ success: false, message: "Họ tên không được để trống" });
+      return;
+    }
+    if (email !== undefined && !cleanEmail) {
+      res.status(400).json({ success: false, message: "Email không được để trống" });
+      return;
+    }
 
     // Nếu có đổi email, kiểm tra trùng lặp với tài khoản khác
     if (cleanEmail) {
@@ -384,10 +407,10 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    if (new_password.length < 6) {
+    if (new_password.length < 8 || !/[a-zA-Z]/.test(new_password) || !/[0-9]/.test(new_password)) {
       res.status(400).json({
         success: false,
-        message: "Mật khẩu mới phải có ít nhất 6 ký tự",
+        message: "Mật khẩu mới phải có ít nhất 8 ký tự, bao gồm cả chữ và số",
       });
       return;
     }
@@ -500,8 +523,8 @@ export const sendOtp = async (req: Request, res: Response): Promise<void> => {
       [cleanEmail, purpose]
     );
 
-    // Sinh mã OTP ngẫu nhiên 6 chữ số
-    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    // Sinh mã OTP ngẫu nhiên 6 chữ số (an toàn mật mã)
+    const otpCode = String(crypto.randomInt(100000, 1000000));
 
     // Lưu OTP mới vào DB với TTL 5 phút
     await query(
@@ -513,8 +536,12 @@ export const sendOtp = async (req: Request, res: Response): Promise<void> => {
     // Gửi email
     await sendOtpEmail(cleanEmail, otpCode, purpose);
 
-    // Dọn rác: xóa các OTP hết hạn hoặc đã dùng (chạy ngầm, không await)
-    query(`DELETE FROM email_otps WHERE expires_at < NOW() OR is_used = TRUE AND created_at < NOW() - INTERVAL '1 day';`).catch(() => {});
+    // Dọn rác: xóa các OTP chưa xác thực đã hết hạn hoặc OTP cũ quá 1 ngày (giữ nguyên OTP đã verify trong cửa sổ 15p)
+    query(
+      `DELETE FROM email_otps
+       WHERE (expires_at < NOW() AND verified_at IS NULL)
+          OR created_at < NOW() - INTERVAL '1 day';`
+    ).catch(() => {});
 
     res.json({
       success: true,
@@ -584,7 +611,7 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
     }
 
     // Đối chiếu mã
-    if (otp_code !== otp.otp_code) {
+    if (String(otp_code).trim() !== String(otp.otp_code)) {
       // Tăng số lần thử sai
       await query(`UPDATE email_otps SET attempts = attempts + 1 WHERE id = $1;`, [otp.id]);
       const remaining = 4 - otp.attempts; // attempts hiện tại chưa +1
@@ -595,8 +622,8 @@ export const verifyOtp = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Mã đúng: đánh dấu đã dùng
-    await query(`UPDATE email_otps SET is_used = TRUE WHERE id = $1;`, [otp.id]);
+    // Mã đúng: đánh dấu đã xác thực thành công (verified_at)
+    await query(`UPDATE email_otps SET is_used = TRUE, verified_at = NOW() WHERE id = $1;`, [otp.id]);
 
     res.json({
       success: true,
@@ -682,10 +709,10 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
-    if (new_password.length < 8) {
+    if (new_password.length < 8 || !/[a-zA-Z]/.test(new_password) || !/[0-9]/.test(new_password)) {
       res.status(400).json({
         success: false,
-        message: "Mật khẩu mới phải từ 8 ký tự trở lên",
+        message: "Mật khẩu mới phải từ 8 ký tự trở lên, bao gồm cả chữ và số",
       });
       return;
     }
@@ -702,38 +729,64 @@ export const resetPassword = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
-    // Kiểm tra đã có OTP FORGOT_PASSWORD hợp lệ hoặc đã verify trong vòng 15 phút
-    const otpCheck = await query(
-      `SELECT id FROM email_otps 
-       WHERE email = $1 AND purpose = 'FORGOT_PASSWORD' 
-       AND (
-         (is_used = TRUE AND created_at > (NOW() - INTERVAL '15 minutes'))
-         OR ($2::text IS NOT NULL AND otp_code = $2 AND expires_at > NOW())
-       )
-       LIMIT 1;`,
-      [cleanEmail, otp_code || null]
-    );
-
-    if (otpCheck.rows.length === 0) {
+    const cleanOtpCode = otp_code ? String(otp_code).trim() : "";
+    if (!cleanOtpCode) {
       res.status(400).json({
         success: false,
-        message: "Yêu cầu đặt lại mật khẩu không hợp lệ hoặc mã OTP đã hết hạn. Vui lòng gửi lại mã mới.",
+        message: "Thiếu mã OTP xác thực đặt lại mật khẩu.",
       });
       return;
     }
 
-    // Hash mật khẩu mới bằng bcrypt
-    const salt = await bcrypt.genSalt(10);
-    const newHash = await bcrypt.hash(new_password, salt);
+    // Chỉ chấp nhận OTP đã được xác thực hợp lệ (verified_at IS NOT NULL) trong vòng 15 phút và tiêu thụ 1 lần duy nhất
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const otpCheck = await client.query(
+        `SELECT id FROM email_otps
+         WHERE email = $1
+           AND purpose = 'FORGOT_PASSWORD'
+           AND otp_code = $2
+           AND verified_at IS NOT NULL
+           AND verified_at > (NOW() - INTERVAL '15 minutes')
+         ORDER BY verified_at DESC
+         LIMIT 1
+         FOR UPDATE;`,
+        [cleanEmail, cleanOtpCode]
+      );
 
-    // Cập nhật mật khẩu trong database
-    await query("UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2;", [
-      newHash,
-      userRes.rows[0].id,
-    ]);
+      if (otpCheck.rows.length === 0) {
+        await client.query("ROLLBACK");
+        res.status(400).json({
+          success: false,
+          message: "Yêu cầu đặt lại mật khẩu không hợp lệ hoặc mã OTP đã hết hạn. Vui lòng xác thực lại mã mới.",
+        });
+        return;
+      }
 
-    // Đánh dấu toàn bộ OTP FORGOT_PASSWORD cũ đã dùng
-    await query("UPDATE email_otps SET is_used = TRUE WHERE email = $1 AND purpose = 'FORGOT_PASSWORD';", [cleanEmail]);
+      // Hash mật khẩu mới bằng bcrypt
+      const salt = await bcrypt.genSalt(10);
+      const newHash = await bcrypt.hash(new_password, salt);
+
+      // Cập nhật mật khẩu trong database
+      await client.query("UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2;", [
+        newHash,
+        userRes.rows[0].id,
+      ]);
+
+      // Tiêu thụ hoàn toàn mọi OTP FORGOT_PASSWORD của email này để không thể tái sử dụng
+      await client.query(
+        "DELETE FROM email_otps WHERE email = $1 AND purpose = 'FORGOT_PASSWORD';",
+        [cleanEmail]
+      );
+
+      await client.query("COMMIT");
+    } catch (txErr) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw txErr;
+    } finally {
+      client.release();
+    }
 
     res.json({
       success: true,

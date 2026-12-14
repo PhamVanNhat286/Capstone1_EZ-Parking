@@ -3,139 +3,146 @@
 **Nền tảng tìm kiếm chỗ đỗ xe thông minh và tối ưu công suất bãi xe**
 *A Smart Parking Space Search and Capacity Optimization Platform*
 
-![Trạng thái](https://img.shields.io/badge/trạng_thái-đang_phát_triển-orange)
+![Trạng thái](https://img.shields.io/badge/trạng_thái-hoàn_thiện_bảo_vệ-brightgreen)
 ![Loại](https://img.shields.io/badge/đồ_án-Capstone_Project_1-blue)
 ![Frontend](https://img.shields.io/badge/frontend-Next.js_+_Tailwind_CSS-black)
-![Backend](https://img.shields.io/badge/backend-Spring_Boot-6DB33F)
+![Backend](https://img.shields.io/badge/backend-Node.js_+_Express_+_TypeScript-339933)
+![Database](https://img.shields.io/badge/database-PostgreSQL_16-4169E1)
 
 > Đồ án **Capstone Project 1 (CMU-SE 450)**, Khoa Quốc tế, Đại học Duy Tân.
 > Nhóm **C1SE.78** • Thời gian thực hiện: 21/08/2026 – 06/12/2026 (15 tuần).
-
-<!-- Thêm ảnh chụp giao diện vào docs/screenshots rồi bỏ comment các dòng dưới -->
-<!--
-<p align="center">
-  <img src="docs/screenshots/kham-pha.png" width="200" />
-  <img src="docs/screenshots/so-do-bai.png" width="200" />
-  <img src="docs/screenshots/ve-qr.png" width="200" />
-</p>
--->
 
 ---
 
 ## 📌 Giới thiệu
 
-**EZ-Space** là nền tảng đặt chỗ đỗ xe và quản lý vận hành bãi xe theo mô hình **multi-tenant**, hoàn toàn bằng phần mềm. Hệ thống kết nối **tài xế** và **chủ bãi xe** trên cùng một nền tảng:
+**EZ-Space** là nền tảng đặt chỗ đỗ xe và quản lý vận hành bãi xe theo mô hình **multi-tenant**, hoàn toàn bằng phần mềm. Hệ thống kết nối **tài xế**, **chủ bãi xe (Partner)** và **quản trị viên (Admin)** trên cùng một nền tảng PostgreSQL tập trung:
 
-- **Tài xế** tìm bãi gần mình, xem sơ đồ ô đỗ 2D theo thời gian thực, đặt trước, trả cọc và nhận **mã QR** để vào/ra bãi.
-- **Chủ bãi** quản lý nhiều bãi, dựng sơ đồ ô đỗ, thiết lập giá linh hoạt và theo dõi doanh thu, công suất trên một bảng điều khiển tập trung.
+- **Tài xế (Customer App)** tìm bãi gần mình theo GPS, xem sơ đồ ô đỗ 2D theo thời gian thực, giữ chỗ, thanh toán cọc (Ví EZ-Space / VNPay Sandbox / Chuyển khoản VietQR SePay), nhận **mã QR** vào/ra bãi và trò chuyện với **Trợ lý AI**.
+- **Chủ bãi (Partner Portal)** quản lý nhiều bãi, dựng sơ đồ ô đỗ 2D, cấu hình bảng giá linh hoạt, quét vé tại Gate Kiosk và theo dõi doanh thu thực thu (95% sau phí nền tảng).
+- **Quản trị viên (Admin Portal)** duyệt bãi xe mới, quản lý tài khoản người dùng, đối soát hoàn cọc, theo dõi nhật ký hệ thống và doanh thu nền tảng (5%).
 
 ## 🎯 Vấn đề và giải pháp
 
 | Vấn đề thực tế | Cách EZ-Space giải quyết |
 | --- | --- |
-| Không biết bãi còn chỗ hay không, phải chạy vòng tìm chỗ 15–30 phút | Hiển thị bãi và sơ đồ ô theo màu: 🟢 Trống • 🟡 Đang giữ • 🔴 Đã kín |
-| Hai người cùng giành một ô | Khóa phân tán (Redis) kết hợp giao dịch cơ sở dữ liệu, giữ ô 10 phút khi thanh toán, trả lỗi `409 Conflict` khi tranh chấp |
-| Đặt rồi không đến (no-show) | Tự hủy giữ chỗ sau 10 phút nếu chưa trả cọc; mất cọc nếu quá 20 phút không đến bãi |
-| Soát vé thủ công gây ùn tắc cổng | Vé QR động, trình quét kiểm tra và cập nhật trạng thái ô |
-| Chủ bãi khó theo dõi doanh thu nhiều bãi | Một bảng điều khiển cho cấu hình bãi, sơ đồ ô và báo cáo |
+| Không biết bãi còn chỗ hay không, phải chạy vòng tìm chỗ 15–30 phút | Hiển thị bãi và sơ đồ ô 2D thời gian thực theo màu: 🟢 Trống • 🟡 Đang giữ • 🔴 Đã kín |
+| Hai người cùng giành một ô đỗ | Giao dịch PostgreSQL kèm khóa mức dòng (**Row-Level Lock `SELECT ... FOR UPDATE`**) và kiểm tra chồng lấn khung giờ, trả lỗi `409 Conflict` khi tranh chấp |
+| Đặt rồi không đến (no-show) | Worker nền tự hủy giữ chỗ sau **10 phút** nếu chưa trả cọc; tự phạt mất cọc (`forfeited`) và giải phóng ô nếu quá **20 phút** sau giờ vào không đến bãi |
+| Soát vé thủ công gây ùn tắc cổng | Vé QR điện tử kèm trạm Gate Kiosk quét vào/ra, tự tính thời gian đỗ và tất toán phần chênh lệch |
+| Hoàn tiền & đối soát phức tạp | Tích hợp **Ví EZ-Space** (tự động hoàn cọc khi hủy trong thời gian quy định, hỗ trợ liên kết tài khoản ngân hàng & rút tiền) |
+| Chủ bãi khó theo dõi doanh thu nhiều bãi | Bảng điều khiển Partner & Admin thống kê công suất, phiên đỗ và báo cáo doanh thu xuất CSV |
 
 ## ✨ Tính năng chính
 
-### Tài xế (Customer)
-- Đăng ký / đăng nhập, quản lý hồ sơ và xe (biển số, loại xe: Sedan, SUV, EV)
-- Tìm bãi theo từ khóa, quận; lọc theo loại xe và chỗ trống
-- Xem sơ đồ ô đỗ 2D, gợi ý ô phù hợp theo luật (rule-based)
-- Giữ ô 10 phút, thanh toán cọc qua cổng **sandbox** (VNPay/MoMo)
-- Vé QR, theo dõi đồng hồ đếm ngược, hủy đặt chỗ, xem lịch sử
+### Tài xế (Customer App — Port `3000`)
+- Đăng ký / đăng nhập bằng Email hoặc SĐT (xác thực JWT, OTP qua Gmail SMTP cho đăng ký & quên mật khẩu)
+- Quản lý hồ sơ cá nhân, danh sách xe (biển số, loại xe: `Sedan`, `SUV`, `EV` kèm dáng xe điện)
+- Tìm bãi theo từ khóa, quận, khoảng cách GPS thực tế (Haversine); lọc theo loại xe và chỗ trống
+- Xem sơ đồ ô đỗ 2D thời gian thực, gợi ý ô phù hợp theo luật (rule-based), xem lịch khung giờ đã đặt của từng ô
+- Giữ ô 10 phút, thanh toán cọc **50.000đ** qua **Ví EZ-Space**, **VNPay Sandbox** hoặc **Chuyển khoản ngân hàng (VietQR / SePay Webhook)**
+- Vé QR điện tử, chỉ đường Google Maps, hủy đặt chỗ hoàn cọc về Ví EZ-Space, liên kết ngân hàng & rút tiền, xem lịch sử chi tiết
+- **Trợ lý AI (Google Gemini)**: hỏi đáp bằng ngôn ngữ tự nhiên kết hợp GPS và dữ liệu chỗ trống thời gian thực từ PostgreSQL, đồng bộ lịch sử chat đa thiết bị
 
-### Quản lý bãi (Parking Manager)
-- Cấu hình sức chứa, mã ô, loại ô; dựng sơ đồ bãi
-- Thiết lập giá theo giờ và phụ thu giờ cao điểm
-- Theo dõi công suất, lịch sử đặt chỗ, doanh thu
-- Kiosk cổng: quét QR để xác nhận vào/ra (mô phỏng)
+### Quản lý bãi (Partner Portal)
+- Quản lý thông tin bãi xe, sức chứa, sơ đồ lưới ô đỗ 2D (`standard`, `large`, `ev_charging`, `disabled`)
+- Thiết lập bảng giá theo khung giờ, phụ thu và thời gian hiệu lực
+- Gate Kiosk: quét mã QR / nhập mã vé xác nhận xe vào/ra, tự tính phí đỗ và phí quá giờ
+- Báo cáo doanh thu theo ngày/tháng/năm, biểu đồ trực quan, xuất CSV và nhật ký thao tác
 
-### Quản trị hệ thống (System Admin)
-- Quản lý tài khoản người dùng
-- Duyệt bãi xe mới đăng ký
-
-### Mở rộng (ngoài lõi MVP)
-- Trợ lý hội thoại tìm chỗ đỗ bằng ngôn ngữ tự nhiên. AI chỉ đóng vai trò giao diện hội thoại; dữ liệu và quyết định đặt chỗ vẫn do hệ thống luật xử lý, người dùng tự xác nhận.
+### Quản trị hệ thống (Admin Portal)
+- Quản lý tài khoản người dùng (kích hoạt / khóa tài khoản) và duyệt bãi xe mới đăng ký
+- Đối soát yêu cầu hoàn cọc thủ công, giám sát nhật ký hệ thống (`audit_logs`) và doanh thu nền tảng
+- Endpoint quản trị Cron & mô phỏng hết hạn (`POST /api/cron/simulate-expire`, bảo vệ RBAC chỉ dành cho `admin`) phục vụ kiểm thử và bảo vệ đồ án
 
 ## 🔄 Luồng đặt chỗ của khách hàng
 
 ```
-Đăng nhập → Tìm bãi → Xem ô đỗ → Chọn giờ → Giữ chỗ → Thanh toán cọc → Vé QR
+Đăng nhập → Tìm bãi (hoặc hỏi AI) → Xem sơ đồ 2D → Chọn khung giờ → Giữ chỗ (10p) → Thanh toán cọc (50.000đ) → Vé QR → Quét vào/ra Kiosk
 ```
 
-**Quy tắc nghiệp vụ** (cấu hình tập trung, có thể điều chỉnh):
+**Quy tắc nghiệp vụ chính:**
 
-- Giữ chỗ tạm thời: **10 phút** để hoàn tất thanh toán cọc
-- Hạn đến bãi: **20 phút** kể từ khi trả cọc thành công, quá hạn thì ô được trả về và mất cọc
-- Hủy trong thời gian ngắn sau khi trả cọc được hoàn cọc (giá trị mặc định dùng cho bản demo)
+- **Giữ chỗ tạm thời**: **10 phút** để hoàn tất thanh toán cọc (`50.000đ`)
+- **Khung giờ vào bãi**: Cho phép quét QR từ **20 phút trước** đến **20 phút sau** giờ vào đã đặt; quá hạn không đến bãi sẽ chuyển `forfeited`, mất cọc và tự nhả ô trống
+- **Chính sách hủy & hoàn cọc**: Hủy đúng điều kiện hoàn **100% tiền cọc** về Ví EZ-Space; có thể dùng số dư ví cho lần đặt sau hoặc rút về tài khoản ngân hàng đã liên kết
 
 ## 🏗️ Kiến trúc và công nghệ
 
-| Thành phần | Công nghệ |
+| Thành phần | Công nghệ thực tế |
 | --- | --- |
-| Giao diện khách hàng và quản lý | Next.js (React), Tailwind CSS |
-| Backend (REST API) | Java, Spring Boot |
-| Cơ sở dữ liệu | PostgreSQL 16 |
-| Bộ nhớ đệm, khóa phân tán, TTL giữ chỗ | Redis 7.x |
-| Tác vụ nền (giải phóng giữ chỗ hết hạn) | Spring Scheduled Tasks (chu kỳ 30 giây) |
-| Thanh toán | VNPay Sandbox (IPN webhook) |
-| Đóng gói và triển khai | Docker, Docker Compose |
-| Quản lý mã nguồn, CI | Git, GitHub, GitHub Actions |
-| Thiết kế và kiểm thử API | Figma, OpenAPI, Postman |
+| Giao diện khách hàng (Customer App) | Next.js (App Router, React, TypeScript), Tailwind CSS, Zustand |
+| Giao diện Chủ bãi & Quản trị (Partner / Admin) | Next.js (App Router, TypeScript), Tailwind CSS |
+| Backend REST API | Node.js, Express 5, TypeScript |
+| Cơ sở dữ liệu & Chống đặt trùng | PostgreSQL 16 (19 bảng chuẩn, 13 Enums, Row-Level Lock `SELECT ... FOR UPDATE`) |
+| Tác vụ nền (giải phóng giữ chỗ & phạt no-show) | Node.js Background Expiration Worker (`expiration.worker.ts`, chu kỳ 15 giây) |
+| Thanh toán & Ví | Ví EZ-Space, VNPay Sandbox (HMAC-SHA512 IPN), Chuyển khoản VietQR (SePay Webhook) |
+| Trợ lý hội thoại AI | Google Gemini API (`@google/genai`) đọc dữ liệu bãi xe thời gian thực từ PostgreSQL |
+| Gửi Email OTP | Nodemailer (Gmail SMTP) |
+| Đóng gói & Kiểm thử API | Docker, Docker Compose, Postman Collection |
 
-**Yêu cầu phi chức năng tiêu biểu:** chống đặt trùng ô khi có tranh chấp đồng thời; thời gian phản hồi API trung bình dưới 500 ms; mật khẩu băm BCrypt, xác thực JWT, kiểm tra chữ ký HMAC-SHA256 cho callback thanh toán; giao diện responsive tối ưu cho di động.
+**Yêu cầu phi chức năng tiêu biểu:** chống đặt trùng ô khi có tranh chấp đồng thời bằng giao dịch nguyên tử PostgreSQL; băm mật khẩu `bcryptjs`, xác thực `JWT` kèm phân quyền `RBAC` (`customer`, `manager`, `admin`); xác thực chữ ký callback thanh toán; giao diện responsive tối ưu cho di động.
 
 ## 📦 Phạm vi
 
-**Trong phạm vi:** ứng dụng web responsive cho khách hàng; bảng điều khiển quản lý; kiến trúc multi-tenant; bộ lập lịch hết hạn giữ chỗ; tích hợp thanh toán sandbox; luồng xác minh QR.
+**Trong phạm vi:** ứng dụng web responsive cho khách hàng; cổng quản lý bãi (Partner) và quản trị viên (Admin); kiến trúc multi-tenant; bộ quét hết hạn tự động; thanh toán thử nghiệm (Ví EZ-Space / VNPay Sandbox / VietQR); luồng xác minh QR tại Kiosk; trợ lý AI hội thoại.
 
-**Ngoài phạm vi:** lắp đặt phần cứng (cảm biến, thanh chắn, camera nhận diện biển số); dịch vụ xe đưa đón; giao dịch ngân hàng thật. Mọi thanh toán đều chạy trên môi trường thử nghiệm, không trừ tiền thật.
+**Ngoài phạm vi:** lắp đặt phần cứng vật lý (cảm biến từ, thanh chắn barrier, camera nhận diện biển số); dịch vụ xe đưa đón; giao dịch ngân hàng thương mại thực tế.
 
 ## 🗓️ Lộ trình (Agile/Scrum, 5 sprint)
 
 | Sprint | Thời gian | Nội dung |
 | --- | --- | --- |
-| 1. Khởi tạo và thiết kế | Tuần 1–3 | Phân tích yêu cầu, thiết kế ERD, prototype Figma, đặc tả OpenAPI |
-| 2. Nền tảng và giao diện cơ bản | Tuần 4–6 | JWT, phân quyền (RBAC), CRUD bãi/ô, hiển thị sơ đồ 2D |
-| 3. Engine đặt chỗ | Tuần 7–9 | Khóa chống đặt trùng, gợi ý ô theo xe, bộ lập lịch hết hạn 10/20 phút |
-| 4. Thanh toán và kiosk | Tuần 10–12 | Thanh toán sandbox, vé QR, kiosk cổng, thống kê |
-| 5. Kiểm thử và phát hành | Tuần 13–15 | Kiểm thử tích hợp và đồng thời, đóng gói Docker Compose, báo cáo cuối |
+| 1. Khởi tạo và thiết kế | Tuần 1–3 | Phân tích yêu cầu, thiết kế ERD/SQL, prototype Figma, đặc tả API |
+| 2. Nền tảng và giao diện cơ bản | Tuần 4–6 | JWT, OTP Email, RBAC, CRUD bãi/ô/xe, hiển thị sơ đồ 2D |
+| 3. Engine đặt chỗ | Tuần 7–9 | Khóa chống đặt trùng (`FOR UPDATE`), gợi ý ô theo xe, worker hết hạn 10/20 phút |
+| 4. Thanh toán, Kiosk & AI | Tuần 10–12 | VNPay Sandbox, VietQR, Ví EZ-Space, vé QR, Gate Kiosk, Trợ lý AI, thống kê |
+| 5. Kiểm thử và phát hành | Tuần 13–15 | Kiểm thử tích hợp & đồng thời, bảo mật RBAC, đóng gói Docker, báo cáo bảo vệ |
 
-> Tiến độ chi tiết xem ở tab **Issues / Projects** của repository.
+## 🚀 Hướng dẫn cài đặt và chạy cục bộ
 
-## 🚀 Chạy giao diện (frontend)
+Yêu cầu: **Node.js 20+ (LTS)** và **PostgreSQL 16**.
 
-Yêu cầu: Node.js phiên bản LTS mới, npm.
-
+### 1. Khởi tạo cơ sở dữ liệu PostgreSQL
+Tạo database (mặc định `ez_space` hoặc `postgres` theo cấu hình `backend/.env`), sau đó nạp lần lượt 2 file SQL trong thư mục `database/`:
 ```bash
-# Cài đặt thư viện
-npm install
+psql -U postgres -d ez_space -f database/schema.sql
+psql -U postgres -d ez_space -f database/seed.sql
+```
 
-# Chạy môi trường phát triển
+### 2. Chạy Backend API (Port `5000`)
+```bash
+cd backend
+cp .env.example .env   # Cập nhật DB_*, JWT_SECRET, GMAIL_*, VNPAY_*, SEPAY_*
+npm install
 npm run dev
 ```
 
-Mở http://localhost:3000 trên trình duyệt. Giao diện thiết kế cho **di động**, khi mở bằng máy tính nên bật chế độ giả lập thiết bị (F12 → biểu tượng điện thoại) hoặc thu hẹp cửa sổ.
+### 3. Chạy Frontend Khách hàng (Port `3000`)
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-Hiện tại giao diện dùng **dữ liệu mẫu** và lớp API giả lập; backend Spring Boot sẽ được nối ở các sprint sau.
+Mở `http://localhost:3000` trên trình duyệt. Giao diện Khách hàng thiết kế theo chuẩn **mobile-first**, trên máy tính có thể thu gọn cửa sổ hoặc bật chế độ di động (`F12`).
+
+> Tài khoản mẫu mặc định từ `database/seed.sql` (mật khẩu chung `password123`):
+> - **Customer**: `customer@ezspace.vn`
+> - **Manager (Partner)**: `manager@ezspace.vn`
+> - **Admin**: `admin@ezspace.vn`
 
 ## 👥 Nhóm thực hiện
 
 | Thành viên | Vai trò |
 | --- | --- |
-| Phạm Văn Nhật | Trưởng nhóm / Backend |
+| Phạm Văn Nhật | Trưởng nhóm / Product Owner / Backend |
 | Phạm Thuận Hoàng | Backend |
 | Phạm Văn Huy | Frontend / DevOps |
-| Phạm Trần Vũ Thái | Frontend / QA |
+| Phạm Trần Vũ Thái | Frontend / Scrum Master / QA |
 
 **Giảng viên hướng dẫn:** ThS. Phạm Thành Đạt, Khoa Quốc tế, Đại học Duy Tân.
 
 ## 🤖 Sử dụng AI trong quá trình thực hiện
 
-Nhóm sử dụng công cụ AI hỗ trợ (ChatGPT, Google Antigravity) cho việc brainstorm kiến trúc, sinh mã mẫu, gỡ lỗi và soạn thảo tài liệu, theo đúng *Chính sách AI cho đồ án Capstone* của trường. Mọi nội dung do AI tạo đều được nhóm xem xét, chỉnh sửa và chịu trách nhiệm. Chi tiết xem trong tài liệu proposal.
-
-
+Nhóm sử dụng công cụ AI hỗ trợ (ChatGPT, Google Antigravity) cho việc brainstorm kiến trúc, sinh mã mẫu, gỡ lỗi và soạn thảo tài liệu, theo đúng *Chính sách AI cho đồ án Capstone* của trường. Mọi nội dung do AI tạo đều được nhóm xem xét, chỉnh sửa và chịu trách nhiệm.

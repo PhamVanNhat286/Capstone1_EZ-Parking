@@ -18,12 +18,12 @@ export const getChatHistory = async (req: AuthRequest, res: Response): Promise<v
       `SELECT id, role, message, cards, chips, created_at 
        FROM chat_messages 
        WHERE user_id = $1 
-       ORDER BY created_at ASC 
+       ORDER BY created_at DESC, id DESC
        LIMIT 200`,
       [userId]
     );
 
-    const messages = result.rows.map((row: any) => ({
+    const messages = result.rows.reverse().map((row: any) => ({
       id: String(row.id),
       role: row.role as "user" | "ai",
       text: row.message,
@@ -121,13 +121,14 @@ export const syncChatHistory = async (req: AuthRequest, res: Response): Promise<
     }
 
     let insertedCount = 0;
-    for (const msg of messages) {
-      const role = msg.role;
-      const content = (msg.text || msg.message || "").trim();
+    for (const msg of messages.slice(-200)) {
+      const role = msg?.role;
+      const content = String(msg?.text || msg?.message || "").trim();
       if ((role === "user" || role === "ai") && content) {
         const safeCards = Array.isArray(msg.cards) ? JSON.stringify(msg.cards) : JSON.stringify([]);
         const safeChips = Array.isArray(msg.chips) ? JSON.stringify(msg.chips) : JSON.stringify([]);
-        const createdAt = msg.timestamp ? new Date(msg.timestamp) : new Date();
+        const parsedDate = msg.timestamp ? new Date(msg.timestamp) : new Date();
+        const createdAt = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
 
         await query(
           `INSERT INTO chat_messages (user_id, role, message, cards, chips, created_at)

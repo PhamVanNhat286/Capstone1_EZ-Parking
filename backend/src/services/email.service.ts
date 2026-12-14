@@ -30,19 +30,19 @@ export const sendOtpEmail = async (
 ): Promise<void> => {
   // Chọn tiêu đề và nội dung dựa trên mục đích
   const subjectMap: Record<string, string> = {
-    FORGOT_PASSWORD: "🔐 Mã xác nhận đặt lại mật khẩu - EZ-Space",
-    VERIFY_EMAIL:    "✅ Mã xác thực email - EZ-Space",
-    REGISTER:        "🎉 Xác thực đăng ký tài khoản - EZ-Space",
+    FORGOT_PASSWORD: "Mã xác nhận đặt lại mật khẩu - EZ-Space",
+    VERIFY_EMAIL: "Mã xác thực email - EZ-Space",
+    REGISTER: "Xác thực đăng ký tài khoản - EZ-Space",
   };
 
   const titleMap: Record<string, string> = {
     FORGOT_PASSWORD: "Yêu cầu đặt lại mật khẩu",
-    VERIFY_EMAIL:    "Xác thực địa chỉ email",
-    REGISTER:        "Chào mừng đến EZ-Space!",
+    VERIFY_EMAIL: "Xác thực địa chỉ email",
+    REGISTER: "Chào mừng đến EZ-Space!",
   };
 
   const subject = subjectMap[purpose] ?? "Mã xác thực - EZ-Space";
-  const title   = titleMap[purpose]   ?? "Mã xác thực";
+  const title = titleMap[purpose] ?? "Mã xác thực";
 
   const html = `
   <!DOCTYPE html>
@@ -69,14 +69,14 @@ export const sendOtpEmail = async (
               <td style="padding:36px 40px;">
                 <h2 style="margin:0 0 12px;color:#1a1a2e;font-size:20px;">${title}</h2>
                 <p style="margin:0 0 24px;color:#555;font-size:14px;line-height:1.6;">
-                  Chung toi nhan duoc yeu cau tu ban. Vui long dung ma OTP ben duoi de tiep tuc.
-                  Ma co hieu luc trong <strong>5 phut</strong>.
+                  Chúng tôi nhận được yêu cầu từ bạn. Vui lòng dùng mã OTP bên dưới để tiếp tục.
+                  Mã có hiệu lực trong <strong>5 phút</strong>.
                 </p>
 
                 <!-- OTP Box -->
                 <div style="text-align:center;margin:24px 0;">
                   <div style="display:inline-block;background:#f0f4ff;border:2px dashed #1a73e8;border-radius:12px;padding:20px 48px;">
-                    <p style="margin:0;font-size:13px;color:#888;letter-spacing:1px;text-transform:uppercase;">Ma xac nhan</p>
+                    <p style="margin:0;font-size:13px;color:#888;letter-spacing:1px;text-transform:uppercase;">Mã xác nhận</p>
                     <p style="margin:8px 0 0;font-size:40px;font-weight:800;color:#1a73e8;letter-spacing:10px;">
                       ${otpCode}
                     </p>
@@ -84,8 +84,8 @@ export const sendOtpEmail = async (
                 </div>
 
                 <p style="margin:24px 0 0;color:#888;font-size:12px;line-height:1.6;border-top:1px solid #eee;padding-top:20px;">
-                  Luu y bao mat: Khong chia se ma nay voi bat ky ai, ke ca nhan vien EZ-Space.
-                  Neu ban khong thuc hien yeu cau nay, hay bo qua email nay.
+                  Lưu ý bảo mật: Không chia sẻ mã này với bất kỳ ai, kể cả nhân viên EZ-Space.
+                  Nếu bạn không thực hiện yêu cầu này, hãy bỏ qua email này.
                 </p>
               </td>
             </tr>
@@ -94,7 +94,7 @@ export const sendOtpEmail = async (
             <tr>
               <td style="background:#f9f9f9;padding:20px 40px;text-align:center;">
                 <p style="margin:0;color:#aaa;font-size:11px;">
-                  2026 EZ-Space Smart Parking - Dai hoc Duy Tan - Capstone 1
+                  2026 EZ-Space Smart Parking - Đại học Duy Tân - Capstone 1
                 </p>
               </td>
             </tr>
@@ -106,6 +106,21 @@ export const sendOtpEmail = async (
   </body>
   </html>
   `;
+
+  const googleScriptUrl = process.env.GOOGLE_SCRIPT_MAIL_URL?.trim();
+  if (googleScriptUrl) {
+    const response = await fetch(googleScriptUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ to: toEmail, subject, html }),
+      redirect: "follow",
+    });
+    if (!response.ok) {
+      const errText = await response.text().catch(() => "");
+      throw new Error(`Google Apps Script mail failed (${response.status}): ${errText}`);
+    }
+    return;
+  }
 
   await transporter.sendMail({
     from: `"EZ-Space Parking" <${process.env.GMAIL_USER}>`,
