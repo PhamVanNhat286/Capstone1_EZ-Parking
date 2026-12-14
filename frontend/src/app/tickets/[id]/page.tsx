@@ -243,6 +243,8 @@ export default function TicketPage() {
   const [showRules, setShowRules] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [canceling, setCanceling] = useState(false);
   const [expandLate, setExpandLate] = useState(false);
 
   const reservationKey = booking?.backendId || booking?.id;
@@ -557,6 +559,8 @@ export default function TicketPage() {
   );
 
   const handleCancelBooking = async () => {
+    if (canceling) return;
+    setCanceling(true);
     try {
       const resId = dbBooking?.id || booking?.backendId || booking?.id;
       if (!resId) throw new Error("Không tìm thấy mã vé để hủy. Vui lòng tải lại trang.");
@@ -574,9 +578,12 @@ export default function TicketPage() {
       }
       if (activeBooking?.id === booking.id) cancelBooking();
       setShowCancel(false);
+      setShowCancelConfirm(false);
       router.replace("/history");
     } catch (error) {
       addToast(error instanceof Error ? error.message : "Không hủy được vé. Vui lòng thử lại.", "error");
+    } finally {
+      setCanceling(false);
     }
   };
 
@@ -1009,10 +1016,26 @@ export default function TicketPage() {
           <ChevronDown size={17} className={expandLate ? "rotate-180 transition-transform" : "transition-transform"} />
         </button>
         {expandLate && (
-          <p className="bg-amber-50 rounded-xl px-4 py-3 text-xs text-amber-900 leading-relaxed animate-fadeIn">
-            Nếu không đến bãi trước thời hạn giữ chỗ, lượt đặt có thể bị hủy và mất cọc. Bạn hãy kiểm tra giờ còn lại phía
-            trên; đồ án chưa có chính sách gia hạn tự động.
-          </p>
+          <div className="bg-amber-50 border border-amber-200/70 rounded-xl px-4 py-3 text-xs text-amber-950 leading-relaxed space-y-1.5 animate-fadeIn">
+            <p>
+              • <strong>Thời gian giữ chỗ:</strong> Hệ thống giữ ô đỗ thêm tối đa <strong>20 phút</strong> sau giờ vào đã đặt
+              {arrivalTimeFormatted ? (
+                <>
+                  {" "}
+                  (hạn chót vào bãi của vé này là <strong>{arrivalTimeFormatted}</strong>)
+                </>
+              ) : null}
+              . Bạn cũng có thể quét QR vào sớm tối đa 20 phút nếu ô đã trống.
+            </p>
+            <p>
+              • <strong>Nếu quá hạn chưa check-in:</strong> Lượt đặt sẽ tự động bị hủy để giải phóng ô đỗ và{" "}
+              <strong>không hoàn lại tiền cọc ({money(depositAmount)})</strong>.
+            </p>
+            <p>
+              • <strong>Cách xử lý khi không kịp đến:</strong> Hệ thống chưa hỗ trợ gia hạn giờ vào tự động. Bạn hãy chủ động bấm{" "}
+              <strong>Hủy vé</strong> trước khi hết hạn giữ chỗ để được hoàn 100% cọc về Ví EZ-Space rồi đặt lại khung giờ mới.
+            </p>
+          </div>
         )}
 
         {booking.status === "paid" && relocation && (
@@ -1118,20 +1141,11 @@ export default function TicketPage() {
       )}
 
       {showCancel && (
-        <Popup title="Xác nhận hủy vé & Hoàn cọc" close={() => setShowCancel(false)}>
+        <Popup title="Xác nhận hủy vé" close={() => setShowCancel(false)}>
           <div className="space-y-3 text-sm text-slate-700">
             <p className="leading-relaxed">
               Bạn đang yêu cầu hủy đơn đặt chỗ tại <strong>{lot.name}</strong> (Ô <strong>{booking.spotId}</strong>).
             </p>
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1">
-              <div className="flex justify-between items-center text-xs font-semibold text-emerald-800">
-                <span>Số tiền hoàn trả:</span>
-                <span className="text-base font-extrabold text-emerald-600">50.000đ</span>
-              </div>
-              <p className="text-[11px] text-emerald-700">
-                Tiền cọc sẽ được hoàn vào <strong>Ví EZ-Space</strong> để dùng cho lần đặt chỗ tiếp theo.
-              </p>
-            </div>
             <p className="text-xs text-slate-500">
               * Ô đỗ sẽ được giải phóng ngay lập tức trên hệ thống cho tài xế khác.
             </p>
@@ -1145,9 +1159,50 @@ export default function TicketPage() {
             </button>
             <button
               className="flex-1 rounded-xl bg-rose-600 text-white py-3 font-bold text-xs shadow-md shadow-rose-200 active:scale-95 transition-transform"
+              onClick={() => {
+                setShowCancel(false);
+                setShowCancelConfirm(true);
+              }}
+            >
+              Xác nhận hủy
+            </button>
+          </div>
+        </Popup>
+      )}
+
+      {showCancelConfirm && (
+        <Popup
+          title="Thông báo hoàn cọc"
+          close={() => {
+            if (!canceling) setShowCancelConfirm(false);
+          }}
+        >
+          <div className="space-y-3 text-sm text-slate-700">
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5">
+              <div className="flex justify-between items-center text-xs font-semibold text-emerald-800">
+                <span>Tiền cọc được hoàn lại:</span>
+                <span className="text-base font-extrabold text-emerald-600">{money(depositAmount)}</span>
+              </div>
+              <p className="text-xs text-emerald-800 leading-relaxed">
+                Nếu hủy vé lúc này, bạn vẫn sẽ nhận lại được <strong>{money(depositAmount)}</strong> tiền cọc hoàn về{" "}
+                <strong>Ví EZ-Space</strong> để sử dụng cho lần đặt chỗ tiếp theo.
+              </p>
+            </div>
+          </div>
+          <div className="flex gap-2.5 mt-4">
+            <button
+              disabled={canceling}
+              className="flex-1 rounded-xl bg-slate-100 text-slate-700 py-3 font-semibold text-xs active:scale-95 transition-transform disabled:opacity-50"
+              onClick={() => setShowCancelConfirm(false)}
+            >
+              Quay lại
+            </button>
+            <button
+              disabled={canceling}
+              className="flex-1 rounded-xl bg-rose-600 text-white py-3 font-bold text-xs shadow-md shadow-rose-200 active:scale-95 transition-transform disabled:opacity-50"
               onClick={handleCancelBooking}
             >
-              Xác nhận hủy & Hoàn 50k
+              {canceling ? "Đang hủy..." : "Đồng ý hủy"}
             </button>
           </div>
         </Popup>

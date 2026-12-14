@@ -190,8 +190,8 @@ ${lotIdGuide}
 - TUYỆT ĐỐI KHÔNG ĐƯỢC: Nói một bãi trong "text" mà lại trả về card của bãi khác.
 
 YÊU CẦU ĐỊNH DẠNG TRẢ VỀ:
-- CHỈ GỢI Ý ĐÚNG 1 BÃI XE PHÙ HỢP NHẤT. Tuyệt đối KHÔNG trả về nhiều bãi trùng lặp.
-- Mảng "cards" CHỈ CHỨA TỐI ĐA 1 PHẦN TỬ DUY NHẤT của bãi tốt nhất (hoặc mảng rỗng [] nếu chỉ chào hỏi hoặc hỏi chính sách chung).
+- NẾU người dùng hỏi về thao tác tài khoản/ứng dụng (chỉnh sửa hồ sơ, đổi mật khẩu, thêm/xóa xe, nạp/rút tiền, liên kết ngân hàng, xem vé QR, lịch sử, ưu đãi, chính sách) hoặc hỏi ngoài phạm vi tìm bãi đỗ xe: hãy hướng dẫn ngắn gọn đúng mục trong ứng dụng EZ-Space (nêu rõ AI không trực tiếp sửa dữ liệu tài khoản thay người dùng) và BẮT BUỘC trả về "cards": [] (TUYỆT ĐỐI KHÔNG gắn thẻ bãi đỗ xe).
+- Chỉ khi người dùng thật sự muốn tìm bãi đỗ xe / hỏi bãi phù hợp / hỏi giá theo khu vực hoặc ngân sách: CHỈ GỢI Ý ĐÚNG 1 BÃI XE PHÙ HỢP NHẤT trong mảng "cards" (tối đa 1 phần tử).
 - "lotId" BẮT BUỘC phải là chính xác một trong các id sau: ${validLotIdsList}.
 
 BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau (tuyệt đối không bọc trong thẻ markdown codeblock):
@@ -224,7 +224,7 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
       responseText = response.text || "";
     } catch (modelErr: any) {
       console.warn(`Error with primary model ${primaryModel}, trying fallback model:`, modelErr?.message);
-      const backupModel = primaryModel === "gemini-2.5-flash-lite" ? "gemini-2.5-flash" : "gemini-2.5-flash-lite";
+      const backupModel = primaryModel === "gemini-2.5-flash" ? "gemini-2.0-flash" : "gemini-2.5-flash";
       const fallbackResponse = await ai.models.generateContent({
         model: backupModel,
         contents: message,

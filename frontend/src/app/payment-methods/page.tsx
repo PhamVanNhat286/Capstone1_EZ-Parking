@@ -88,8 +88,10 @@ export default function PaymentMethodsPage() {
   const [isDefault, setIsDefault] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Edit Mode state
+  // Edit Mode & Collapsible Add Form state
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const isFormOpen = savedPaymentAccounts.length === 0 || showAddForm || Boolean(editingId);
 
   // Deletion confirm modal
   const [deleteTarget, setDeleteTarget] = useState<SavedPaymentAccount | null>(null);
@@ -109,12 +111,14 @@ export default function PaymentMethodsPage() {
     setBranch("");
     setIsDefault(savedPaymentAccounts.length === 0);
     setEditingId(null);
+    setShowAddForm(false);
     setErrors({});
   };
 
   // Start Editing
   const handleStartEdit = (item: SavedPaymentAccount) => {
     setEditingId(item.id);
+    setShowAddForm(true);
     setSelectedType(item.type);
     setAccountName(item.accountName);
     setAccountNumber(item.accountNumber);
@@ -123,8 +127,10 @@ export default function PaymentMethodsPage() {
     setErrors({});
 
     // Scroll smoothly to form
-    const el = document.getElementById("payment-form-section");
-    if (el) el.scrollIntoView({ behavior: "smooth" });
+    setTimeout(() => {
+      const el = document.getElementById("payment-form-section");
+      if (el) el.scrollIntoView({ behavior: "smooth" });
+    }, 50);
   };
 
   // Form Validation
@@ -493,16 +499,39 @@ export default function PaymentMethodsPage() {
         </section>
 
         {/* SECTION: FORM CHỌN PHƯƠNG THỨC & NHẬP THÔNG TIN */}
-        <section
-          id="payment-form-section"
-          className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm space-y-4"
-        >
-          <div className="border-b border-slate-100 pb-2.5">
-            <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-              <Plus className="w-4 h-4 text-primary" />
-              <span>{editingId ? "Cập nhật phương thức thanh toán" : "Thêm phương thức thanh toán mới"}</span>
-            </h2>
-          </div>
+        {!isFormOpen ? (
+          <button
+            type="button"
+            onClick={() => {
+              resetForm();
+              setShowAddForm(true);
+            }}
+            className="w-full py-3.5 px-4 rounded-2xl bg-white border-2 border-dashed border-blue-200 hover:border-primary hover:bg-blue-50/40 text-primary font-extrabold text-xs flex items-center justify-center gap-2 shadow-xs active:scale-[0.99] transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4" strokeWidth={2.5} />
+            <span>Thêm phương thức thanh toán mới</span>
+          </button>
+        ) : (
+          <section
+            id="payment-form-section"
+            className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-sm space-y-4"
+          >
+            <div className="border-b border-slate-100 pb-2.5 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                <Plus className="w-4 h-4 text-primary" />
+                <span>{editingId ? "Cập nhật phương thức thanh toán" : "Thêm phương thức thanh toán mới"}</span>
+              </h2>
+              {savedPaymentAccounts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  aria-label="Đóng biểu mẫu"
+                  className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -644,7 +673,7 @@ export default function PaymentMethodsPage() {
 
             {/* BUTTON SUBMIT */}
             <div className="flex gap-2 pt-1">
-              {editingId && (
+              {(editingId || savedPaymentAccounts.length > 0) && (
                 <button
                   type="button"
                   onClick={resetForm}
@@ -670,6 +699,7 @@ export default function PaymentMethodsPage() {
             </div>
           </form>
         </section>
+        )}
       </main>
 
       {/* CONFIRM DELETE MODAL */}

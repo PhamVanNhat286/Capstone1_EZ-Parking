@@ -85,7 +85,7 @@ export default function ActiveTicketsPage() {
           <div className="flex items-center gap-2.5">
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-blue-600 text-white"><Ticket size={19} /></span>
             <div>
-              <h1 className="text-lg font-extrabold text-slate-900">Vé của tôi</h1>
+              <h1 className="text-lg font-extrabold text-slate-900">Vé đang đỗ</h1>
               <p className="text-xs text-slate-500">Mỗi xe có một vé riêng cho khung giờ đang đặt.</p>
             </div>
           </div>
