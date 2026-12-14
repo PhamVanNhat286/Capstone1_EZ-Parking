@@ -79,15 +79,19 @@ test('snapshot scopes every table to managed lots and removes secrets', async ()
   assert.ok(data.slots.every((s: any) => ['1', '2'].includes(s.parking_lot_id)));
 });
 test('manager cannot write another lot or self-approve a new lot', async () => {
-  const input = { name: 'Integration test lot', address: 'Test address', description: null, latitude: null, longitude: null, open_time: '06:00', close_time: '23:00', capacity: 3, vehicle_types: ['Sedan', 'SUV', 'EV'], status: 'active', approved_by: '2' };
+  const input = { name: 'Integration test lot', address: 'Test address', description: null, latitude: null, longitude: null, open_time: '06:00', close_time: '23:00', capacity: 25, vehicle_types: ['Sedan', 'SUV', 'EV'], status: 'active', approved_by: '2' };
   assert.equal((await json('/partner/lots/3', 'PUT', input)).status, 403);
   const created = await json('/partner/lots', 'POST', input); assert.equal(created.status, 200); createdLot = created.body.data.id;
-  const lot = (await snapshot()).parking_lots.find((l: any) => l.id === createdLot);
+  const data = await snapshot();
+  const lot = data.parking_lots.find((l: any) => l.id === createdLot);
   assert.equal(lot.status, 'pending'); assert.equal(lot.approved_by, null);
+  const generatedSlots = data.slots.filter((s: any) => s.parking_lot_id === createdLot);
+  assert.equal(generatedSlots.length, 20);
+  assert.ok(generatedSlots.every((s: any) => s.approval_status === 'pending' && s.is_active === false));
   assert.equal((await pool.query('SELECT manager_id FROM parking_lot_managers WHERE parking_lot_id=$1', [createdLot])).rows[0].manager_id, '2');
 });
 test('slot writes persist, reject duplicates, protect bookings and detect stale edits', async () => {
-  const input = { parking_lot_id: createdLot, code: 'TEST-01', row_index: 0, col_index: 0, slot_type: 'large', status: 'available', is_active: true };
+  const input = { parking_lot_id: createdLot, code: 'TEST-01', row_index: 4, col_index: 0, slot_type: 'large', status: 'available', is_active: true };
   const added = await json('/partner/slots', 'POST', input); assert.equal(added.status, 200); createdSlot = added.body.data.id;
   assert.equal((await json('/partner/slots', 'POST', input)).status, 409);
   let data = await snapshot();
@@ -102,7 +106,7 @@ test('slot writes persist, reject duplicates, protect bookings and detect stale 
   assert.equal((await pool.query('SELECT code FROM slots WHERE id=$1', [createdSlot])).rows[0].code, 'TEST-02');
 });
 test('deleting an unused slot releases its code and position while preserving bookings and audit history', async () => {
-  const fixture = { parking_lot_id: createdLot, code: 'DELETE-01', row_index: 1, col_index: 0, slot_type: 'standard', status: 'available', is_active: true };
+  const fixture = { parking_lot_id: createdLot, code: 'DELETE-01', row_index: 4, col_index: 1, slot_type: 'standard', status: 'available', is_active: true };
   const created = await json('/partner/slots', 'POST', fixture);
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const slotId = created.body.data.id;
