@@ -208,7 +208,7 @@ BẮT BUỘC chỉ trả về đúng định dạng JSON tuân thủ schema sau 
 `;
 
     const ai = new GoogleGenAI({ apiKey });
-    const primaryModel = process.env.GEMINI_MODEL || "gemini-2.5-flash-lite";
+    const primaryModel = process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
     let responseText = "";
 

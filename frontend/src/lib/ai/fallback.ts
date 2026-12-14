@@ -17,9 +17,9 @@ export function calculateDistance(lat1: number, lon1: number, lat2: number, lon2
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
+    Math.cos((lat2 * Math.PI) / 180) *
+    Math.sin(dLon / 2) *
+    Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Math.round(R * c * 10) / 10;
 }
@@ -31,27 +31,46 @@ export const getFallbackResponse = (
 ): AIResponse => {
   const sourceLots = liveLots && liveLots.length > 0 ? liveLots : mockLots;
   const norm = normalize(query);
-  
+
   // Rules
-  const isGreeting = /chao|hi |hello/.test(norm);
-  const isThanks = /cam on|thanks/.test(norm);
+  const hasParkingIntent =
+    /bai|do xe|do o dau|cho trong|gia|ngan sach|duoi|toi da|re|gan|suv|ev|sedan|san bay|sac|trong|gio|tieng|\d+\s*(k|000|ngan|nghin|d|dong|vnd)\b/.test(
+      norm
+    );
+  const isGreeting = !hasParkingIntent && /\b(chao|xin chao|hi|hello|hey)\b/.test(norm);
+  const isThanks = !hasParkingIntent && /\b(cam on|thanks|thank you)\b/.test(norm);
   const isPolicy = /coc|hoan tien|huy|thanh toan/.test(norm);
-  const isSUV = /suv/.test(norm);
-  const isEV = /ev|sac/.test(norm);
-  const isSedan = /sedan/.test(norm);
+  const isSUV = /\bsuv\b/.test(norm);
+  const isEV = /\bev\b|sac|xe dien/.test(norm);
+  const isSedan = /\bsedan\b/.test(norm);
   const isAirport = /san bay/.test(norm);
-  const isCheap = /re |re nhat|gia re/.test(norm);
-  const isNear = /gan|quanh day|vi tri/.test(norm);
+  const isCheap = /\bre\b|re nhat|gia re|tiet kiem/.test(norm);
+  const isNear = /\b(gan|quanh day|vi tri)\b/.test(norm);
   const hasNamedPlace = /hai chau|le duan|cau rong|son tra|tran hung dao|san bay|ga t1|cho con|thanh khe|ngu hanh son|lien chieu|vincom|song han|my khe/.test(norm);
   const isEmpty = /trong|cho|vang/.test(norm);
-  
-  // Extract budget: "duoi 30k" or "duoi 30000" or "duoi 30.000"
-  const budgetMatch = norm.match(/duoi (\d+)[\.\s]?(k|000| ngan| nghin)?/);
+
+  // Extract requested duration: "1 gio", "2h", "3 tieng"
+  const durationMatch = norm.match(/(\d+(?:[.,]\d+)?)\s*(gio|tieng|h\b)/);
+  const requestedHours = durationMatch
+    ? Math.max(1, Math.ceil(parseFloat(durationMatch[1].replace(",", "."))))
+    : 1;
+
+  // Extract budget: "duoi 30k", "ngan sach cua toi con 20k", "ngan sach co 20k", "tam 20k", "20.000d", "20k"
+  const budgetMatch =
+    norm.match(/(?:duoi|toi da|khong qua|<=|ngan sach(?:\s+\w+){0,4}|tam|khoang|con|co)\s*(\d+(?:[.,]\d+)?)\s*(k|ngan|nghin|tr|trieu|d|dong|vnd)?\b/) ||
+    norm.match(/\b(\d+(?:[.,]\d+)?)\s*(k|ngan|nghin|d|dong|vnd)\b/);
   let budget = Infinity;
   if (budgetMatch) {
-    let num = parseInt(budgetMatch[1], 10);
-    if (num < 1000) num *= 1000;
-    budget = num;
+    const rawNum = budgetMatch[1];
+    const unit = (budgetMatch[2] || "").trim();
+    let num = rawNum.includes(".") && rawNum.split(".")[1]?.length === 3
+      ? parseInt(rawNum.replace(/\./g, ""), 10)
+      : parseFloat(rawNum.replace(",", "."));
+    if (unit === "tr" || unit === "trieu") num *= 1_000_000;
+    else if (unit === "k" || unit === "ngan" || unit === "nghin" || (num < 1000 && !unit)) num *= 1000;
+    if (Number.isFinite(num) && num > 0) {
+      budget = Math.round(num);
+    }
   }
 
   // Handle conversational
@@ -117,12 +136,12 @@ export const getFallbackResponse = (
   }
 
   if (budget < Infinity) {
-    filtered = filtered.filter((l) => l.activeRate <= budget);
+    filtered = filtered.filter((l) => l.activeRate * requestedHours <= budget);
   }
 
   // Sorting
-  if (isCheap) {
-    filtered.sort((a, b) => a.activeRate - b.activeRate);
+  if (isCheap || budget < Infinity) {
+    filtered.sort((a, b) => a.activeRate - b.activeRate || (a.distance ?? 999) - (b.distance ?? 999));
   } else if (isNear || userLocation) {
     filtered.sort((a, b) => (a.distance ?? 999) - (b.distance ?? 999));
   }
@@ -137,7 +156,11 @@ export const getFallbackResponse = (
     else if (isAirport) reason = "Bãi đỗ sân bay có chỗ trống.";
 
     if (budget < Infinity) {
-      reason += ` Giá dưới ${budget.toLocaleString("vi-VN")}₫.`;
+      const estTotal = lot.activeRate * requestedHours;
+      reason =
+        requestedHours > 1
+          ? `Phù hợp ngân sách ${budget.toLocaleString("vi-VN")}đ (~${estTotal.toLocaleString("vi-VN")}đ cho ${requestedHours} giờ).`
+          : `Phù hợp ngân sách ${budget.toLocaleString("vi-VN")}đ (${lot.activeRate.toLocaleString("vi-VN")}đ/giờ).`;
     }
 
     let tab = "Tất cả";
@@ -145,10 +168,32 @@ export const getFallbackResponse = (
     else if (isEV) tab = "EV";
     else if (isSedan) tab = "Sedan";
 
+    const topMatches = budget < Infinity ? filtered.slice(0, 3) : [lot];
+    const cards = topMatches.map((item, idx) => ({
+      lotId: item.id,
+      reason:
+        idx === 0
+          ? reason
+          : `${item.activeRate.toLocaleString("vi-VN")}đ/giờ · còn ${item.available.total} chỗ trống.`,
+      tab,
+    }));
+
+    const text =
+      budget < Infinity
+        ? `Với ngân sách ${budget.toLocaleString("vi-VN")}đ${requestedHours > 1 ? ` cho ${requestedHours} giờ` : "/giờ"}, mình tìm thấy ${topMatches.length} bãi phù hợp nhất. Gợi ý hàng đầu là **${lot.name}**${distText} với giá ${lot.activeRate.toLocaleString("vi-VN")}đ/giờ (còn ${lot.available.total} chỗ trống).`
+        : `Mình tìm thấy bãi đỗ phù hợp cho bạn. ${lot.name}${distText} hiện đang có ${lot.available.total} chỗ trống, giá ${lot.activeRate.toLocaleString("vi-VN")}đ/giờ.`;
+
     return {
-      text: `Mình tìm thấy bãi đỗ phù hợp cho bạn. ${lot.name}${distText} hiện đang có ${lot.available.total} chỗ trống, giá ${lot.activeRate.toLocaleString("vi-VN")}đ/giờ.`,
-      cards: [{ lotId: lot.id, reason, tab }],
+      text,
+      cards,
       chips: ["Xem bãi khác", "Hỏi về hoàn cọc"]
+    };
+  }
+
+  if (budget < Infinity) {
+    return {
+      text: `Hiện không có bãi nào có tổng phí trong ngân sách ${budget.toLocaleString("vi-VN")}đ${requestedHours > 1 ? ` cho ${requestedHours} giờ` : "/giờ"}. Các bãi hiện có giá từ ${Math.min(...sourceLots.map((l) => getCurrentLotRate(l.id, l.price).rate)).toLocaleString("vi-VN")}đ/giờ.`,
+      chips: ["Bãi giá rẻ nhất", "Xem tất cả bãi"]
     };
   }
 

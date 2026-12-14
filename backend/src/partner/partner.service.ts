@@ -118,12 +118,14 @@ async function write(client: PoolClient, table: string, fields: Record<string, a
 export async function saveLot(client: PoolClient, manager: string, input: any, recordId?: string) {
   const before = recordId ? await ownLot(client, manager, recordId) : null;
   if (before) assertVersion(before, input.expected_updated_at);
+  const requestedCapacity = number(input.capacity, 0, 2147483647, 'Sức chứa', true);
   const fields = {
     name: text(input.name, 150, 'Tên bãi'), address: text(input.address, 255, 'Địa chỉ'),
     description: optional(input.description, 20000, 'Mô tả'),
     latitude: input.latitude === null ? null : number(input.latitude, -90, 90, 'Vĩ độ'),
     longitude: input.longitude === null ? null : number(input.longitude, -180, 180, 'Kinh độ'),
-    open_time: time(input.open_time), close_time: time(input.close_time), capacity: number(input.capacity, 0, 2147483647, 'Sức chứa', true),
+    open_time: time(input.open_time), close_time: time(input.close_time),
+    capacity: !recordId ? Math.max(20, requestedCapacity) : requestedCapacity,
   };
   if (!Array.isArray(input.vehicle_types) || input.vehicle_types.length === 0 || input.vehicle_types.some((v: unknown) => !['Sedan', 'SUV', 'EV'].includes(String(v)))) throw new PartnerError(400, 'Chọn loại xe Sedan, SUV hoặc EV.');
   if (before) {
@@ -131,10 +133,48 @@ export async function saveLot(client: PoolClient, manager: string, input: any, r
     if (fields.capacity < Number(count)) throw new PartnerError(409, 'Sức chứa không được thấp hơn số ô đã tạo.');
   }
   const after = await write(client, 'parking_lots', fields, recordId);
-  if (!recordId) await client.query('INSERT INTO parking_lot_managers(parking_lot_id,manager_id) VALUES($1,$2)', [after.id, manager]);
+  const uniqueVehicleTypes: string[] = Array.from(new Set<string>(input.vehicle_types.map((v: unknown) => String(v))));
   await client.query('DELETE FROM parking_lot_vehicle_types WHERE parking_lot_id=$1', [after.id]);
-  for (const type of new Set(input.vehicle_types)) await client.query('INSERT INTO parking_lot_vehicle_types(parking_lot_id,vehicle_type) VALUES($1,$2)', [after.id, type]);
-  await log(client, manager, after.id, before ? 'lot_updated' : 'lot_created', 'parking_lots', after.id, before, after, before ? 'Cập nhật bãi đỗ' : 'Đăng ký bãi chờ Admin duyệt');
+  for (const type of uniqueVehicleTypes) await client.query('INSERT INTO parking_lot_vehicle_types(parking_lot_id,vehicle_type) VALUES($1,$2)', [after.id, type]);
+
+  if (!recordId) {
+    await client.query('INSERT INTO parking_lot_managers(parking_lot_id,manager_id) VALUES($1,$2)', [after.id, manager]);
+    await client.query(`
+      ALTER TABLE slots
+        ADD COLUMN IF NOT EXISTS approval_status VARCHAR(20) NOT NULL DEFAULT 'approved',
+        ADD COLUMN IF NOT EXISTS approved_by BIGINT REFERENCES users(id),
+        ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ
+    `);
+
+    // Tự động tạo sẵn 20 ô đỗ sắp xếp theo lưới 4 hàng x 5 cột (A-01..D-05) ở trạng thái chờ Admin duyệt
+    const vehicleToSlotType: Record<string, 'standard' | 'large' | 'ev_charging'> = {
+      Sedan: 'standard',
+      SUV: 'large',
+      EV: 'ev_charging',
+    };
+    const slotTypesPool = uniqueVehicleTypes.map((v) => vehicleToSlotType[v] ?? 'standard');
+    const rowLabels = ['A', 'B', 'C', 'D'];
+    const rowSlotTypes: Array<'standard' | 'large' | 'ev_charging'> =
+      slotTypesPool.length === 1
+        ? [slotTypesPool[0], slotTypesPool[0], slotTypesPool[0], slotTypesPool[0]]
+        : slotTypesPool.length === 2
+          ? [slotTypesPool[0], slotTypesPool[0], slotTypesPool[1], slotTypesPool[1]]
+          : [slotTypesPool[0], slotTypesPool[0], slotTypesPool[1], slotTypesPool[2]];
+
+    for (let r = 0; r < 4; r++) {
+      const slotType = rowSlotTypes[r];
+      for (let c = 0; c < 5; c++) {
+        const code = `${rowLabels[r]}-${String(c + 1).padStart(2, '0')}`;
+        await client.query(
+          `INSERT INTO slots (parking_lot_id, code, row_index, col_index, slot_type, status, is_active, approval_status, approved_by, approved_at)
+           VALUES ($1, $2, $3, $4, $5::slot_type, 'unavailable'::slot_status, false, 'pending', NULL, NULL)`,
+          [after.id, code, r, c, slotType]
+        );
+      }
+    }
+  }
+
+  await log(client, manager, after.id, before ? 'lot_updated' : 'lot_created', 'parking_lots', after.id, before, after, before ? 'Cập nhật bãi đỗ' : 'Đăng ký bãi kèm 20 ô đỗ mặc định chờ Admin duyệt');
   return after.id;
 }
 export async function toggleLot(client: PoolClient, manager: string, lotId: string, input: any) {
