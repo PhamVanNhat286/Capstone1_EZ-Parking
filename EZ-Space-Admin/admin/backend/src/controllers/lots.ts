@@ -1,4 +1,4 @@
-﻿import { audit, err, first, q, withTx } from '../db/pool';
+import { audit, err, first, q, withTx } from '../db/pool';
 import { getActor, pass, validId } from './utils';
 
 export async function lots() {
@@ -111,6 +111,33 @@ export async function lotStatus(input: Record<string, unknown>) {
        RETURNING id, name, status, approved_by, approved_at`,
       [to, actor, id]
     );
+    if (to === 'active') {
+      await client.query(
+        `UPDATE slots
+         SET approval_status = 'approved',
+             status = 'available'::slot_status,
+             is_active = true,
+             approved_by = $1,
+             approved_at = NOW(),
+             updated_at = NOW()
+         WHERE parking_lot_id = $2
+           AND COALESCE(approval_status, 'pending') = 'pending'`,
+        [actor, id]
+      );
+    } else if (to === 'rejected') {
+      await client.query(
+        `UPDATE slots
+         SET approval_status = 'rejected',
+             status = 'unavailable'::slot_status,
+             is_active = false,
+             approved_by = $1,
+             approved_at = NOW(),
+             updated_at = NOW()
+         WHERE parking_lot_id = $2
+           AND COALESCE(approval_status, 'pending') = 'pending'`,
+        [actor, id]
+      );
+    }
     const actionCode =
       old.status === 'pending' && to === 'active'
         ? 'APPROVE_LOT'

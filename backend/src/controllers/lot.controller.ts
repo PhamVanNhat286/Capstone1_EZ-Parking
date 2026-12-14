@@ -119,11 +119,11 @@ const resolveLotId = (rawId: string | string[] | number | undefined): number => 
   return isNaN(num) ? 1 : num;
 };
 
-// GET /api/lots/:id - Xem chi tiết 1 bãi xe
+// GET /api/lots/:id - Xem chi tiết 1 bãi xe (chỉ hiển thị bãi đã được Admin duyệt hoạt động)
 export const getLotById = async (req: Request, res: Response): Promise<void> => {
   try {
     const lotId = resolveLotId(req.params.id);
-    const lotRes = await query("SELECT * FROM parking_lots WHERE id = $1;", [lotId]);
+    const lotRes = await query("SELECT * FROM parking_lots WHERE id = $1 AND status = 'active';", [lotId]);
     
     if (lotRes.rows.length === 0) {
       res.status(404).json({ success: false, message: "Không tìm thấy bãi xe" });
@@ -178,7 +178,8 @@ export const getLotSlots = async (req: AuthRequest, res: Response): Promise<void
         ), '[]'::json) AS booked_intervals,
         s.is_active
       FROM slots s
-      WHERE s.parking_lot_id = $1 AND s.is_active = TRUE
+      JOIN parking_lots l ON l.id = s.parking_lot_id
+      WHERE s.parking_lot_id = $1 AND l.status = 'active' AND s.is_active = TRUE
       ORDER BY s.row_index ASC, s.col_index ASC;
     `;
 

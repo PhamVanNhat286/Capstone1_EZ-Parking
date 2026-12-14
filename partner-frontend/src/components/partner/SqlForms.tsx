@@ -40,9 +40,9 @@ export default function SqlForm({ editor, onClose }: { editor: Editor; onClose: 
       <Field label="Tên bãi"><input name="name" required maxLength={150} defaultValue={lot?.name} /></Field>
       <Field label="Địa chỉ"><input name="address" required maxLength={255} defaultValue={lot?.address} /></Field>
       <Field label="Mô tả"><textarea name="description" rows={3} defaultValue={lot?.description ?? ''} /></Field>
-      <Field label="Sức chứa khai báo"><input name="capacity" type="number" required min={0} max={2147483647} step={1} defaultValue={lot?.capacity ?? 20} /></Field>
+      <Field label="Sức chứa khai báo"><input name="capacity" type="number" required min={lot ? 0 : 20} max={2147483647} step={1} defaultValue={lot?.capacity ?? 20} /></Field>
       <fieldset className={styles.choices}><legend>Loại xe tiếp nhận</legend>{vehicleTypes.map(type => <label key={type}><input type="checkbox" name="vehicle_types" value={type} defaultChecked={supported.includes(type)} />{type}</label>)}</fieldset>
-      <p className={styles.note}>{lot ? 'Trạng thái duyệt và người duyệt được giữ nguyên.' : 'Bãi mới ở trạng thái chờ Admin duyệt; chưa có ô đỗ được tạo tự động.'}</p>
+      <p className={styles.note}>{lot ? 'Trạng thái duyệt và người duyệt được giữ nguyên.' : 'Bãi mới tự động tạo sẵn 20 ô đỗ (lưới 4×5) ở trạng thái chờ Admin duyệt; chỉ hiển thị lên ứng dụng khách sau khi Admin duyệt.'}</p>
     </>}
     {editor.kind === 'slot' && <>
       <Field label="Mã ô"><input name="code" maxLength={10} required defaultValue={slot?.code} placeholder="A-01" /></Field>
