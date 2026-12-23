@@ -17,7 +17,7 @@ services:
       DB_PORT: ${DB_PORT:-5432}
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
-      DB_NAME: ${DB_NAME:-postgres}
+      DB_NAME: ${DB_NAME:-ez_space}
       JWT_SECRET: ${JWT_SECRET:-ezspace_jwt_secret_capstone_2026}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       GMAIL_USER: ${GMAIL_USER:-}
@@ -108,7 +108,7 @@ services:
       DB_PORT: ${DB_PORT:-5432}
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
-      DB_NAME: ${DB_NAME:-postgres}
+      DB_NAME: ${DB_NAME:-ez_space}
       JWT_SECRET: ${JWT_SECRET:-ezspace_jwt_secret_capstone_2026}
       NEXT_PUBLIC_PARTNER_ORIGIN: ${NEXT_PUBLIC_PARTNER_ORIGIN:-http://localhost:3001}
       NODE_ENV: production

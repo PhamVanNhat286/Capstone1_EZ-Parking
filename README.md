@@ -101,31 +101,48 @@
 
 ## 🚀 Hướng dẫn cài đặt và chạy cục bộ
 
-Yêu cầu: **Node.js 20+ (LTS)** và **PostgreSQL 16**.
+> Hướng dẫn chi tiết đầy đủ (bao gồm cấu hình từng file `.env`, triển khai Docker và xử lý sự cố) xem tại file [readme.txt](readme.txt).
+
+Yêu cầu: **Node.js 20+ / 22 LTS** và **PostgreSQL 16**.
 
 ### 1. Khởi tạo cơ sở dữ liệu PostgreSQL
-Tạo database (mặc định `ez_space` hoặc `postgres` theo cấu hình `backend/.env`), sau đó nạp lần lượt 2 file SQL trong thư mục `database/`:
+Tạo database `ez_space`, sau đó nạp lần lượt 2 file SQL trong thư mục `database/`:
 ```bash
-psql -U postgres -d ez_space -f database/schema.sql
-psql -U postgres -d ez_space -f database/seed.sql
+psql -U postgres -c "CREATE DATABASE ez_space;"
+psql -U postgres -d ez_space -v ON_ERROR_STOP=1 -f database/schema.sql
+psql -U postgres -d ez_space -v ON_ERROR_STOP=1 -f database/seed.sql
 ```
 
-### 2. Chạy Backend API (Port `5000`)
+### 2. Cấu hình biến môi trường
+Copy các file mẫu tương ứng và cập nhật thông tin PostgreSQL (`DB_USER`, `DB_PASSWORD`, `DB_NAME=ez_space`):
 ```bash
-cd backend
-cp .env.example .env   # Cập nhật DB_*, JWT_SECRET, GMAIL_*, VNPAY_*, SEPAY_*
-npm install
-npm run dev
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env.local
+cp partner-frontend/.env.example partner-frontend/.env.local
+cp EZ-Space-Admin/admin/.env.example EZ-Space-Admin/admin/.env.local
 ```
 
-### 3. Chạy Frontend Khách hàng (Port `3000`)
+### 3. Cài đặt thư viện
 ```bash
-cd frontend
-npm install
-npm run dev
+cd backend && npm install && cd ..
+cd frontend && npm install && cd ..
+cd partner-frontend && npm install && cd ..
+cd EZ-Space-Admin/admin && npm run install:all && cd ../..
 ```
 
-Mở `http://localhost:3000` trên trình duyệt. Giao diện Khách hàng thiết kế theo chuẩn **mobile-first**, trên máy tính có thể thu gọn cửa sổ hoặc bật chế độ di động (`F12`).
+### 4. Khởi động toàn bộ 5 dịch vụ
+* **Cách nhanh trên Windows:** chạy `start-all.bat` tại thư mục gốc.
+* **Chạy thủ công từng terminal:**
+  * Core Backend (`:5000`): `cd backend && npm run dev`
+  * Customer App (`:3000`): `cd frontend && npm run dev`
+  * Partner Portal (`:3001`): `cd partner-frontend && npm run dev`
+  * Admin Backend (`:8000`) & Admin Portal (`:3002`): `cd EZ-Space-Admin/admin && npm run dev`
+* **Hoặc chạy bằng Docker:** xem hướng dẫn tại [DOCKER.md](DOCKER.md).
+
+Mở trình duyệt tại:
+* **Customer App (Tài xế)**: `http://localhost:3000` (giao diện **mobile-first**, trên PC bật `F12` chế độ di động)
+* **Partner Portal (Chủ bãi)**: `http://localhost:3001`
+* **Admin & Partner SSO Portal**: `http://localhost:3002`
 
 > Tài khoản mẫu mặc định từ `database/seed.sql` (mật khẩu chung `password123`):
 > - **Customer**: `customer@ezspace.vn`

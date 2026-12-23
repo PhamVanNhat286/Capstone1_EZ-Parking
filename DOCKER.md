@@ -1,8 +1,9 @@
 # 🚀 Hướng dẫn chạy EZ-Space bằng Docker
 
 ## Yêu cầu
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) đã được cài và đang chạy
-- File `.env` đã được cấu hình (copy từ `.env.example`)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) đã được cài đặt và đang chạy
+- **PostgreSQL 16** đang chạy trên máy chủ (cổng `5432`) và đã nạp `database/schema.sql` + `database/seed.sql` vào database `ez_space`
+- File `.env` tại thư mục gốc đã được cấu hình (copy từ `.env.example`)
 
 ---
 
@@ -10,129 +11,113 @@
 
 ```bash
 # 1. Vào thư mục dự án
-cd d:\EZ-Space-Smart-Parking
+cd EZ-Space-Smart-Parking
 
-# 2. Copy file env (nếu chưa có)
-copy .env.example .env
+# 2. Copy file env (nếu chưa có) và cập nhật DB_PASSWORD / các key tùy chọn
+cp .env.example .env
 
-# 3. Build và chạy tất cả services
-docker-compose up -d --build
+# 3. Build và chạy tất cả 4 containers
+docker compose up -d --build
 ```
 
 Sau khi chạy xong, truy cập:
-| Service | URL |
-|---|---|
-| 🌐 Frontend (Customer App) | http://localhost:3000 |
-| ⚙️ Backend API | http://localhost:5000 |
-| 🗄️ Database (PostgreSQL) | localhost:5432 |
-| 🔍 API Health Check | http://localhost:5000/api/health |
+
+| Service | Container | URL |
+|---|---|---|
+| 🌐 Customer App (Tài xế) | `ezspace-frontend` | http://localhost:3000 |
+| 🏢 Partner Portal (Chủ bãi) | `ezspace-partner-frontend` | http://localhost:3001 |
+| 🛡️ Admin & SSO Portal | `ezspace-admin` | http://localhost:3002 |
+| ⚙️ Core Backend API | `ezspace-backend` | http://localhost:5000/api/health |
+| 🗄️ PostgreSQL 16 (Host) | Host machine | `host.docker.internal:5432` |
+
+---
+
+## 🏗️ Kiến trúc Docker
+
+```text
+docker-compose.yml
+├── ⚙️  backend           (Express + Node.js)           → port 5000
+├── 🌐  frontend          (Next.js Customer App)        → port 3000
+├── 🏢  partner-frontend  (Next.js Partner Portal)      → port 3001
+└── 🛡️  admin             (Admin API :8000 + UI :3002)  → port 3002
+         ↓ (host.docker.internal:5432)
+    🗄️  PostgreSQL 16 trên máy chủ (database: ez_space)
+```
+
+**Thứ tự khởi động:**
+1. `backend` kết nối PostgreSQL trên máy chủ và chờ healthy (`/api/health`).
+2. `frontend` và `partner-frontend` khởi động sau khi `backend` healthy.
+3. `admin` chạy song song Admin Backend (`127.0.0.1:8000`) và Admin Frontend (`0.0.0.0:3002`).
 
 ---
 
 ## 📋 Các lệnh thường dùng
 
 ```bash
-# Xem trạng thái services
-docker-compose ps
+# Xem trạng thái containers
+docker compose ps
 
-# Xem logs realtime
-docker-compose logs -f
+# Xem logs realtime tất cả services
+docker compose logs -f
 
 # Xem logs từng service
-docker-compose logs -f backend
-docker-compose logs -f frontend
-docker-compose logs -f postgres
+docker compose logs -f backend
+docker compose logs -f frontend
+docker compose logs -f partner-frontend
+docker compose logs -f admin
 
-# Dừng tất cả
-docker-compose down
-
-# Dừng và xóa data (database)
-docker-compose down -v
+# Dừng tất cả containers
+docker compose down
 
 # Rebuild sau khi thay đổi code
-docker-compose up -d --build
+docker compose up -d --build
 
-# Rebuild riêng từng service
-docker-compose build backend
-docker-compose build frontend
-docker-compose up -d backend   # restart sau rebuild
+# Rebuild riêng một service
+docker compose build backend
+docker compose up -d backend
 ```
 
 ---
 
-## 🏗️ Kiến trúc Docker
-
-```
-docker-compose.yml
-├── 🗄️  postgres     (PostgreSQL 16)      → port 5432
-├── ⚙️  backend      (Express + Node.js)   → port 5000
-└── 🌐  frontend     (Next.js)             → port 3000
-```
-
-**Thứ tự khởi động:**
-1. `postgres` → chờ healthy
-2. `backend` → chờ postgres healthy
-3. `frontend` → chờ backend healthy
-
-Database tự động được khởi tạo từ:
-- `database/schema.sql` → tạo tables
-- `database/seed.sql` → insert dữ liệu mẫu
-
----
-
-## 🔧 Cấu hình môi trường
-
-Chỉnh sửa file `.env` ở thư mục gốc:
+## 🔧 Cấu hình môi trường (`.env` tại thư mục gốc)
 
 ```env
-# Database
+# PostgreSQL trên máy chủ
+DB_PORT=5432
 DB_USER=postgres
 DB_PASSWORD=postgres
 DB_NAME=ez_space
 
-# Backend
+# Backends & Shared SSO Secret
 PORT=5000
-JWT_SECRET=your_secret_here
+ADMIN_PORT=8000
+JWT_SECRET=ezspace_jwt_secret_capstone_2026
 
-# Email (Gmail)
-GMAIL_USER=your@gmail.com
-GMAIL_APP_PASSWORD=xxxx_xxxx_xxxx_xxxx
-
-# Frontend
+# URLs
 FRONTEND_URL=http://localhost:3000
-NEXT_PUBLIC_API_URL=http://localhost:5000
+NEXT_PUBLIC_API_URL=http://localhost:5000/api
+NEXT_PUBLIC_PARTNER_ORIGIN=http://localhost:3001
+NEXT_PUBLIC_ADMIN_ORIGIN=http://localhost:3002
 
-# Google Gemini AI
-GEMINI_API_KEY=your_key_here
-GEMINI_MODEL=gemini-1.5-flash
+# Tùy chọn: Google Gemini AI & Email OTP
+GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-2.5-flash-lite
+GMAIL_USER=
+GMAIL_APP_PASSWORD=
 ```
 
 ---
 
 ## 🐛 Xử lý lỗi thường gặp
 
-### Port đã được dùng
+### Port đã bị chiếm
 ```bash
-# Kiểm tra port đang dùng
 netstat -ano | findstr :3000
+netstat -ano | findstr :3001
+netstat -ano | findstr :3002
 netstat -ano | findstr :5000
-netstat -ano | findstr :5432
 ```
 
-### Database không kết nối được
-```bash
-# Chờ database ready rồi restart backend
-docker-compose restart backend
-```
-
-### Reset hoàn toàn (xóa hết data)
-```bash
-docker-compose down -v
-docker-compose up -d --build
-```
-
-### Xem lỗi chi tiết
-```bash
-docker-compose logs backend --tail=50
-docker-compose logs frontend --tail=50
-```
+### Container không kết nối được PostgreSQL trên máy chủ
+- Đảm bảo dịch vụ PostgreSQL đang chạy trên cổng `5432` và cho phép kết nối từ `host.docker.internal` (kiểm tra `postgresql.conf` `listen_addresses = '*'` và `pg_hba.conf`).
+- Kiểm tra lại `DB_USER`, `DB_PASSWORD`, `DB_NAME=ez_space` trong file `.env`.
